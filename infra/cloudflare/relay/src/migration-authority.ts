@@ -31,7 +31,8 @@ export function validateMigrationAuthority(options: {
       || evidence.probe?.oldHmacStatus !== 401 || evidence.probe?.oldHmacCode !== 'BAD_TOKEN'
       || !(evidence.probe?.newHmacStatus === 200
         || (evidence.probe?.newHmacStatus === 404 && evidence.probe?.newHmacCode === 'NOT_FOUND'))
-      || !['watashiba.kagayoi.com', 'relay.ferry.nephilim.jp'].includes(evidence.probe?.host)) {
+      || evidence.probe?.host !== 'watashiba.kagayoi.com') {
+    // 旧 relay.ferry.nephilim.jp は 2026-12-06 に nephilim.jp ゾーンごと削除済みで、probe の対象にならない。
     throw new Error('complete logical fence version/deployment/100%/authority/HMAC probe evidence required');
   }
   const [a, b] = evidence.probe.path.slice('/pairs/'.length).split('_');

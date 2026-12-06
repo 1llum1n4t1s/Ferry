@@ -171,7 +171,3 @@ simple = { limit = 5, period = 60 }
 enabled = true
 head_sampling_rate = 1
 
-# 旧ドメイン（2027/05/31 の nephilim.jp 廃止まで併走）
-[[routes]]
-pattern = "relay.ferry.nephilim.jp"
-custom_domain = true

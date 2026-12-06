@@ -104,7 +104,7 @@ operator の取得元・承認・実 version / deployment・probe 証跡を保�
 - `FileMeta` の受信だけでディスクを変更せず、承認後も保存先外へのパスと既存ファイルの上書きを拒否する。
 - Native AOT でリフレクション依存の JSON シリアライズを行わず、モデル追加時は対応する `JsonSerializerContext` を更新する。
 - R2 配信では package を先に upload し、それを参照する `releases.*.json` を最後に upload する。
-- `nephilim.jp` の旧更新・relay ホストは 2027-05-31 まで維持し、更新ファイルを apex redirect の対象にしない。
+- 旧ドメイン `nephilim.jp` は 2026-12-06 に Cloudflare から削除済み。旧更新・relay ホスト（`ferry.nephilim.jp` / `relay.ferry.nephilim.jp`）の配信は終了している。
 
 ## 採用済み設計判断
 
