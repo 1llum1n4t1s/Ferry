@@ -2,6 +2,7 @@
   "name": "ferry-relay",
   "version": "1.0.0",
   "private": true,
+  "packageManager": "bun@1.4.5",
   "trustedDependencies": ["esbuild", "sharp", "workerd"],
   "description": "Ferry WebSocket リレー (Cloudflare Workers + Durable Objects, Hibernation 対応)",
   "scripts": {

@@ -55,9 +55,8 @@ relay の認証鍵移行・ペア通知 outbox・DeviceDO の通知保存/再生
 
 - NuGet の直接依存は `src/Ferry/Ferry.csproj` と `tests/Ferry.Tests/Ferry.Tests.csproj`、解決結果は各ディレクトリの `packages.lock.json` で管理する。参照変更時は対応する lockfile も更新し、Avalonia 本体・Desktop・Fluent・Fonts.Inter の版を揃える。
 - `tests/Ferry.StartupSmoke/` は本体へのプロジェクト参照を持ち、独自の `packages.lock.json` も照合する。Dependabot の NuGet 対象にも含める。
-- relay は `infra/cloudflare/relay/package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`bunfig.toml` を照合する。インストールは同ディレクトリで `bun --no-env-file --no-install --bun run bun install --frozen-lockfile --no-save --network-concurrency=4`。公式 Bun shim を使い、許可した lifecycle に外部 Node を要求しない。依存更新時は `trustedDependencies`、リリース待機の例外を確認し、型チェックとテストを実行する。
-- 導入前に `bun --no-env-file --no-install --bun run bun add --global --trust pnpm@12.21.0 --network-concurrency=4` で固定した native CLI を準備し、`bun --no-env-file --no-install --bun run pnpm install --lockfile-only --frozen-lockfile --network-concurrency=4` で既存の supply-chain policy を維持する。`--trust` は global CLI manifest の pnpm だけを対象にし、製品の許可一覧は変えない。lock-only 検査は node_modules と lifecycle を作らず、正本 lockfile も変えない。
-- Dependabot は `.github/dependabot.yml` で GitHub Actions、上記 3 つの NuGet プロジェクト、relay の npm 依存を監視する。プロジェクト追加・移動時は更新対象も照合する。
+- relay は `infra/cloudflare/relay/package.json`、`bun.lock`、`bunfig.toml` を照合する。依存の正本は `bun.lock` とし、Bun 1.4.5 で管理する。インストールは同ディレクトリで `bun --no-env-file --no-install --bun run bun install --frozen-lockfile --no-save --network-concurrency=4`。公式 Bun shim を使い、許可した lifecycle に外部 Node を要求しない。依存更新時は `trustedDependencies`、リリース待機の例外を確認し、型チェックとテストを実行する。
+- Dependabot は `.github/dependabot.yml` で GitHub Actions、上記 3 つの NuGet プロジェクト、relay の Bun 依存（`package-ecosystem: bun`）を監視する。プロジェクト追加・移動時は更新対象も照合する。
 
 ## アーキテクチャ
 
@@ -104,7 +103,7 @@ relay の認証鍵移行・ペア通知 outbox・DeviceDO の通知保存/再生
 
 ### ローカルリリースの実行
 
-R2 配布は PowerShell 7.2 以降と同梱の `scripts/R2Distribution.Common.ps1` を使う。配布に Node.js・pnpm・Wrangler は不要（製品の JS ビルド要件は別途維持）。署名・転送・検証の正本は同梱の `scripts/R2Transfer.Core.cs` とし、PS helper は公開関数の互換入口とする。更新時は中核と使用する入口を同じディレクトリへ同梱する。固定名は `no-cache, must-revalidate`、バージョン付き成果物は不変として 1 年キャッシュし、payload を先、assets・RELEASES・releases を最後に送信する。
+R2 配布は PowerShell 7.2 以降と同梱の `scripts/R2Distribution.Common.ps1` を使う。配布に Node.js・Bun・Wrangler は不要（製品の JS ビルド要件は別途維持）。署名・転送・検証の正本は同梱の `scripts/R2Transfer.Core.cs` とし、PS helper は公開関数の互換入口とする。更新時は中核と使用する入口を同じディレクトリへ同梱する。固定名は `no-cache, must-revalidate`、バージョン付き成果物は不変として 1 年キャッシュし、payload を先、assets・RELEASES・releases を最後に送信する。
 
 通常の公開は版タグ `v<版>` の push で起動する `release.yml` に任せ、Windows を手元から重ねて配信しない（同じ版の二重配信・不変パッケージの衝突になる）。`windows-release` ジョブは承認待ちなしで続けて走るので、完了を確認する。署名は Sigilune（`scripts/Sigilune.Common.ps1`）で、CI は `SIGILUNE_EMAIL` / `SIGILUNE_TOTP_URI` / `CLOUDFLARE_API_TOKEN` を Environment の Secrets から受け取る。
 

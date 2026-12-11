@@ -7,7 +7,7 @@
 ## 前提条件
 
 - .NET 11 SDK
-- Bun と pnpm 12.21.0（relay Worker を触る場合のみ。導入手順は [`AGENTS.md`](AGENTS.md#依存関係の保守) と [relay README](infra/cloudflare/relay/README.md)。lockfile は pnpm 固定）
+- Bun 1.4.5（relay Worker を触る場合のみ。導入手順は [`AGENTS.md`](AGENTS.md#依存関係の保守) と [relay README](infra/cloudflare/relay/README.md)。lockfile は `bun.lock`）
 - Cloudflare wrangler CLI（relay Worker / Bridge ページを手動デプロイする場合のみ。relay の `node_modules` 同梱版を使う）
 - 対応 OS: Windows 10/11 (x64 / arm64), macOS (arm64), Linux (x64 / arm64)
 
@@ -41,5 +41,5 @@
 
 ## 依存関係
 
-`/deps` スキルが .NET / relay（pnpm lockfile）/ GitHub Actions を横断して更新する。GitHub Actions は SHA 固定で参照し、
+`/deps` スキルが .NET / relay（bun.lock）/ GitHub Actions を横断して更新する。GitHub Actions は SHA 固定で参照し、
 横に `# vX.Y.Z` のバージョンコメントを添える運用。

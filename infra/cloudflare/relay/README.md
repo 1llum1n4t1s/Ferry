@@ -20,8 +20,6 @@
 
    ```powershell
    cd infra/cloudflare/relay
-   bun --no-env-file --no-install --bun run bun add --global --trust pnpm@12.21.0 --network-concurrency=4
-   bun --no-env-file --no-install --bun run pnpm install --lockfile-only --frozen-lockfile --network-concurrency=4
    bun --no-env-file --no-install --bun run bun install --frozen-lockfile --no-save --network-concurrency=4
    ```
 
