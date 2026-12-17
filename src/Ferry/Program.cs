@@ -26,7 +26,25 @@ internal sealed partial class Program
             TrySetCurrentProcessAppUserModelId();
         }
 
-        VelopackApp.Build().Run();
+        // アンインストール後に削除済み EXE を指す Run 値を残さないよう、自動起動を同期的に解除する。
+        // 解除は開発ビルドからでも実行される作りで、fast callback の時間制限内に収まる軽い処理だけを行う。
+        // このフックは Windows 専用 API のため、Windows のときだけ登録する。
+        var velopack = VelopackApp.Build();
+        if (OperatingSystem.IsWindows())
+        {
+            velopack = velopack.OnBeforeUninstallFastCallback(_ =>
+            {
+                try
+                {
+                    AutoStartManager.Apply(false);
+                }
+                catch
+                {
+                    // 解除失敗でアンインストールを止めない。
+                }
+            });
+        }
+        velopack.Run();
 
         // 多重起動防止（v1.0.47）: 既に起動済みなら既存ウィンドウを前面化させて、このプロセスは即終了する。
         // Velopack の install/update フック (Run()) より後に判定し、更新処理自体は阻害しない。

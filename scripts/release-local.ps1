@@ -371,6 +371,10 @@ foreach ($runtime in $Runtimes) {
         vpk pack `
             --packId Ferry `
             --packVersion $version `
+            --packTitle 'Ferry' `
+            --packAuthors 'Kagayoi' `
+            --runtime $runtime `
+            --shortcuts 'StartMenuRoot,Desktop' `
             --mainExe Ferry.exe `
             --packDir $publishDir `
             --outputDir $ArtifactsDir `
