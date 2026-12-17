@@ -31,6 +31,13 @@
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
 
+        <!--  テーマ色の膜。透け具合は Lhamiel と揃える  -->
+        <Border IsHitTestVisible="False" Opacity="0.5">
+            <Border.Background>
+                <SolidColorBrush Color="{DynamicResource AcrylicTintColor}" />
+            </Border.Background>
+        </Border>
+
         <!-- ROG NEON: 左上シアン → 右下ピンク 斜め走る大型グロー
              (上下のビームは UI 要素と重なって読みにくかったので撤去、
               背景は控えめな斜めグラデだけにして、ボタン視認性を優先) -->

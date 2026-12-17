@@ -24,7 +24,8 @@ internal sealed class VerificationApp : App
 {
     public override void OnFrameworkInitializationCompleted()
     {
-        var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+            throw new InvalidOperationException("回帰検証はデスクトップ lifetime でのみ実行できます");
         desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         SetLocale("en_US");
         Dispatcher.UIThread.Post(() => _ = VerifyAsync(desktop));

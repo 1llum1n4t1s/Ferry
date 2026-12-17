@@ -14,6 +14,8 @@ public partial class ConfirmWindow : Window
     public ConfirmWindow()
     {
         InitializeComponent();
+        Parts.Children.Clear();
+        DialogChrome.Apply(this, MessageText, Actions);
         // SetData() が呼ばれなくても破綻しないよう OkCancel デフォルトを当てておく。
         // 呼び出し側が SetData を呼べばラベルが上書きされる
         BtnYes.Content = App.Text("Sure");

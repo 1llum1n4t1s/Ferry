@@ -1,4 +1,3 @@
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -20,15 +19,13 @@ public sealed class IdentityLostDialog : Window
     {
         Title = App.Text("IdentityLost.Title");
         Width = 520;
-        Height = 240;
+        // 枠の分で固定高さだと長い言語の本文が切れるため、内容に合わせて伸ばす
+        MinHeight = 240;
+        SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         CanResize = false;
 
-        var root = new StackPanel
-        {
-            Margin = new Thickness(24),
-            Spacing = 14,
-        };
+        var root = new StackPanel { Spacing = 14 };
 
         root.Children.Add(new TextBlock
         {
@@ -40,6 +37,7 @@ public sealed class IdentityLostDialog : Window
         root.Children.Add(new TextBlock
         {
             Text = App.Text("IdentityLost.Body") + "\n" + App.Text("IdentityLost.Warning"),
+            FontSize = 14,
             TextWrapping = TextWrapping.Wrap,
             LineHeight = 22,
         });
@@ -54,7 +52,6 @@ public sealed class IdentityLostDialog : Window
         var laterBtn = new Button
         {
             Content = App.Text("IdentityLost.Later"),
-            Padding = new Thickness(16, 6),
         };
         laterBtn.Click += (_, _) =>
         {
@@ -66,7 +63,6 @@ public sealed class IdentityLostDialog : Window
         var resetBtn = new Button
         {
             Content = App.Text("IdentityLost.Reset"),
-            Padding = new Thickness(16, 6),
             FontWeight = FontWeight.SemiBold,
         };
         resetBtn.Click += (_, _) =>
@@ -76,8 +72,7 @@ public sealed class IdentityLostDialog : Window
         };
         buttons.Children.Add(resetBtn);
 
-        root.Children.Add(buttons);
-        Content = root;
+        DialogChrome.Apply(this, root, buttons);
     }
 
     /// <summary>
@@ -94,11 +89,12 @@ public sealed class IdentityLostDialog : Window
         {
             Title = App.Text("IdentityLost.Restart.Title"),
             Width = 460,
-            Height = 200,
+            MinHeight = 200,
+            SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             CanResize = false,
         };
-        var root = new StackPanel { Margin = new Thickness(24), Spacing = 14 };
+        var root = new StackPanel { Spacing = 14 };
         root.Children.Add(new TextBlock
         {
             Text = App.Text("IdentityLost.Restart.Heading"),
@@ -108,19 +104,18 @@ public sealed class IdentityLostDialog : Window
         root.Children.Add(new TextBlock
         {
             Text = App.Text("IdentityLost.Restart.Body"),
+            FontSize = 14,
             TextWrapping = TextWrapping.Wrap,
             LineHeight = 22,
         });
         var okBtn = new Button
         {
             Content = App.Text("IdentityLost.Restart.Exit"),
-            Padding = new Thickness(16, 6),
             HorizontalAlignment = HorizontalAlignment.Right,
             FontWeight = FontWeight.SemiBold,
         };
         okBtn.Click += (_, _) => dialog.Close();
-        root.Children.Add(okBtn);
-        dialog.Content = root;
+        DialogChrome.Apply(dialog, root, okBtn);
 
         return owner != null && owner.IsVisible
             ? dialog.ShowDialog(owner)

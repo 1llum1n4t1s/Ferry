@@ -1,0 +1,73 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Ferry.Views.DialogChrome">
+    <!-- ダイアログ共通の枠 (Lhamiel の DialogChrome 準拠)。色は Ferry のテーマキーを使う -->
+    <UserControl.Styles>
+        <Style Selector="Button.dialogAction">
+            <Setter Property="MinWidth" Value="100" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="16,0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <!-- .pink などが ContentPresenter へ直接指定する角丸を上書きする -->
+        <Style Selector="Button.dialogAction /template/ ContentPresenter">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="Button.dialogClose">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TahoeTextPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.dialogClose:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#C42B1C" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+    </UserControl.Styles>
+
+    <Panel>
+        <ExperimentalAcrylicBorder x:Name="Acrylic" IsHitTestVisible="False">
+            <ExperimentalAcrylicBorder.Material>
+                <ExperimentalAcrylicMaterial BackgroundSource="Digger"
+                                             TintColor="{DynamicResource AcrylicTintColor}" />
+            </ExperimentalAcrylicBorder.Material>
+        </ExperimentalAcrylicBorder>
+        <!-- 窓の地色の膜。アクリルが効かない環境では不透明にする -->
+        <Border x:Name="Scrim" IsHitTestVisible="False" Opacity="0.5"
+                Background="{DynamicResource TahoeWindowBgBrush}" />
+
+        <Grid RowDefinitions="32,*">
+            <Grid x:Name="TitleBar" ColumnDefinitions="*,Auto" Background="Transparent">
+                <TextBlock x:Name="Caption" Margin="16,0,10,0" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TahoeTextPrimaryBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           IsHitTestVisible="False" />
+                <!-- 従来のシステムキャプションと同じく Tab 移動の対象にしない -->
+                <Button x:Name="CloseButton" Grid.Column="1" Classes="dialogClose" IsTabStop="False"
+                        AutomationProperties.Name="{DynamicResource Text.Close}">
+                    <PathIcon Width="10" Height="10"
+                              Data="M0,0 L1,0 L10,9 L10,10 L9,10 L0,1 Z M9,0 L10,0 L10,1 L1,10 L0,10 L0,9 Z" />
+                </Button>
+            </Grid>
+            <Border x:Name="Surface" Grid.Row="1" Margin="6,0,6,6" CornerRadius="14"
+                    BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
+                    Background="{DynamicResource SurfaceBrush}">
+                <Grid RowDefinitions="*,Auto">
+                    <ContentControl x:Name="BodyHost" Margin="24,22,24,20"
+                                    HorizontalContentAlignment="Stretch" />
+                    <Border Grid.Row="1" Padding="24,14">
+                        <ContentControl x:Name="ActionHost" HorizontalContentAlignment="Stretch" />
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+    </Panel>
+</UserControl>

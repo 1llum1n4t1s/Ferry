@@ -4,32 +4,21 @@
         Title="{DynamicResource Text.Warn}"
         Width="420" SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
-        CanResize="False"
-        Background="{DynamicResource TahoeWindowBgBrush}"
-        ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaTitleBarHeightHint="36">
+        CanResize="False">
 
-    <Grid RowDefinitions="36,*,Auto">
-        <!-- タイトルバー領域（システムクロームの裏地） -->
-        <Border Grid.Row="0" Background="Transparent" IsHitTestVisible="False" />
-
+    <!-- 枠 (背景・タイトルバー・余白) はコードビハインドが DialogChrome で組み立てる -->
+    <Panel x:Name="Parts">
         <!-- 本文 -->
-        <TextBlock Grid.Row="1" x:Name="MessageText"
-                   Margin="24,12,24,20"
+        <TextBlock x:Name="MessageText"
                    FontSize="14"
                    TextWrapping="Wrap"
                    Foreground="{DynamicResource TahoeTextPrimaryBrush}" />
 
         <!-- ボタン -->
-        <StackPanel Grid.Row="2" Orientation="Horizontal"
-                    HorizontalAlignment="Center" Spacing="12"
-                    Margin="0,0,0,24">
-            <Button x:Name="BtnYes" Click="OnYes"
-                    Classes="tahoe-primary"
-                    MinWidth="100" Height="32" />
-            <Button x:Name="BtnNo" Click="OnNo"
-                    Classes="pink"
-                    MinWidth="100" Height="32" />
+        <StackPanel x:Name="Actions" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Spacing="8">
+            <Button x:Name="BtnYes" Click="OnYes" Classes="tahoe-primary" />
+            <Button x:Name="BtnNo" Click="OnNo" Classes="pink" />
         </StackPanel>
-    </Grid>
+    </Panel>
 </Window>
