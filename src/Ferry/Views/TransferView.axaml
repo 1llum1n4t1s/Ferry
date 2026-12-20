@@ -26,7 +26,6 @@
                     <Border Classes="route-badge"
                             Classes.lan="{Binding IsLanRoute}"
                             Classes.p2p="{Binding IsP2pRoute}"
-                            Classes.relay="{Binding IsRelayRoute}"
                             IsVisible="{Binding IsConnected}"
                             ToolTip.Tip="{Binding RouteBadgeTooltip}"
                             HorizontalAlignment="Left">

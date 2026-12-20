@@ -95,17 +95,6 @@ public class TransferServiceValidationTests
     }
 
     [Theory]
-    [InlineData(0, 0, true)]
-    [InlineData(0, 10, true)]
-    [InlineData(10, 10, true)]
-    [InlineData(-1, 10, false)]
-    [InlineData(11, 10, false)]
-    public void FlowAck数は転送チャンク範囲内だけを受理する(int ackedChunks, int totalChunks, bool expected)
-    {
-        Assert.Equal(expected, TransferService.IsValidFlowAckCount(ackedChunks, totalChunks));
-    }
-
-    [Theory]
     [InlineData("", true)]
     [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true)]
     [InlineData("A123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF", true)]

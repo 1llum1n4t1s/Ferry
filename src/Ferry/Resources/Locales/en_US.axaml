@@ -85,7 +85,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">Trying TCP direct...</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">Querying STUN server...</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP hole punching...</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">Connecting via relay...</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">Show Window</x:String>
@@ -154,11 +153,9 @@ This cannot be undone.</x:String>
   <!-- Route badge: label / short badge / tooltip per connection route -->
   <x:String x:Key="Text.Route.Lan.Badge" xml:space="preserve">LAN</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">Checking</x:String>
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">Direct LAN connection (TCP) — fastest, highest bandwidth</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">Direct P2P connection (UDP hole punching + STUN) — across the internet</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">Relayed through the server (TURN/WebSocket) — works through firewalls</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">Checking the connection route…</x:String>
 
   <!-- v1.0.47: 行ごとの転送操作・受信保存先バー -->

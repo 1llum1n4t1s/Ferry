@@ -79,7 +79,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">מנסה TCP ישיר…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">שולח שאילתה לשרת STUN…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP hole punching…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">מתחבר דרך ממסר…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">הצג חלון</x:String>
@@ -165,8 +164,6 @@
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">חיבור LAN ישיר (TCP) — המהיר ביותר, רוחב פס מרבי</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">חיבור P2P ישיר (ניקוב UDP + STUN) — דרך האינטרנט</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">מועבר דרך השרת (TURN/WebSocket) — עובר חומות אש</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">בבדיקה</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">בודק את נתיב החיבור…</x:String>
   <x:String x:Key="Text.SaveBar.Open" xml:space="preserve">פתח את תיקיית השמירה</x:String>

@@ -6,20 +6,20 @@ using Ferry.Models;
 namespace Ferry.Services;
 
 /// <summary>
-/// Cloudflare シグナリング (CloudflareSignaling) + TCP 直接接続 / UDP ホールパンチ / WebSocket リレーによる接続サービス。
+/// Cloudflare シグナリング (CloudflareSignaling) + TCP 直接接続 / UDP ホールパンチによる接続サービス。
 /// ペアリング（Bridge ページ経由の自動マッチング）とオンデマンド接続を管理する。
 ///
 /// 接続フロー（優先順位順）:
 ///   1. TCP 直接接続（同一 LAN、最速）
 ///   2. UDP ホールパンチ（STUN で NAT 越え P2P、サーバー非経由、成功率 ~80%）
-///   3. WebSocket リレー（最終手段、全データが VPS を経由）
+/// 両方失敗した場合は接続失敗として扱う（データを中継するサーバー経路は持たない）。
 /// </summary>
 public sealed class ConnectionService : IConnectionService, IDisposable
 {
     /// <summary>TCP 直接接続のタイムアウト（秒）。</summary>
     private const int TcpConnectTimeoutSeconds = 5;
     /// <summary>v1.0.38 review fix v10: probe 側全体タイムアウト。
-    /// listener の WaitForSdpAsync(5s) + HandleProbeOfferAsync の TCP connect(5s) + relay への answer 書込みを
+    /// listener の WaitForSdpAsync(5s) + HandleProbeOfferAsync の TCP connect(5s) + シグナリングへの answer 書込みを
     /// カバーできる長さに設定 (旧 TcpConnectTimeoutSeconds+2=7s では answer 間に合わず Unknown 連発)。</summary>
     private const int ProbeOverallTimeoutSeconds = 15;
 
@@ -30,7 +30,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     /// ⚠ 必ず <see cref="OfferV2PollSeconds"/> より長くすること。Answer 側は ExternalIp 付き offer-v2 を
     /// 最大 OfferV2PollSeconds 読み直してから自分の endpoint を publish するため、
     /// 待ち(10s) ＜ ポーリング(8s) になると endpoint 到着前に Offer 側が諦め、cross-NAT で必ず
-    /// リレー転落する（過去に実機で起きた構造バグ class）。rere #B2-002: 直書きを定数化し依存を明文化。</summary>
+    /// 接続失敗になる（過去に実機で起きた構造バグ class）。rere #B2-002: 直書きを定数化し依存を明文化。</summary>
     private const int OfferEndpointWaitSeconds = 10;
     /// <summary>UDP ホールパンチ: Answer 側が ExternalIp 付き offer-v2 を読み直すポーリング時間（秒）。
     /// 必ず <see cref="OfferEndpointWaitSeconds"/> より短く保つこと（上記参照）。</summary>
@@ -42,16 +42,10 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     /// 旧コードは answerCts に CancelAfter を設定せず WhenAny に渡していたため、相手が無応答
     /// (オフライン / 旧バージョン非互換 / シグナリング不成立) かつ TCP も来ない場合に WhenAny が
     /// 永久待機し、UI が「待機中」のまま固着していた (実機ログ 2026-06-17 で確認)。answer は通常 ~6s で
-    /// 届く (相手の TCP 5s + offer-v2 ポーリング + relay への書込みを含む) ので、余裕を持たせて 20s。
+    /// 届く (相手の TCP 5s + offer-v2 ポーリング + シグナリングへの書込みを含む) ので、余裕を持たせて 20s。
     /// 超過時は answerTask が cancel されて WhenAny を抜け、answerJson==null 経路で明示エラーに落とす
-    /// (相手不在なのでリレーも来ず、即エラーの方が体感が良い。answer が来た上での UDP 失敗は別途リレーへ)。</summary>
+    /// (相手不在なので即エラーの方が体感が良い。answer が来た上での UDP 失敗は「全接続方法が失敗」として扱う)。</summary>
     private const int OfferAnswerWaitSeconds = 20;
-
-    /// <summary>WebSocket リレーで「相手が同じ部屋に来る」のを待つ上限（秒）。双方が UDP タイムアウト(8s)後に
-    /// ほぼ同時にリレーへ来るため十数秒で足りる。旧 30s は、片側だけ UDP が非対称成功して相手がリレーに来ない
-    /// ケースで 30s 丸ごと空振りし、その後の接続リトライ (NAT が温まり UDP が即成功) までの体感待ちを 50s 超に
-    /// していた (実機ログ 2026-06-17)。15s に短縮して空振り時の浪費を半減する (正規のリレー合流は数秒で済む)。</summary>
-    private const int RelayPeerWaitSeconds = 15;
 
     /// <summary>rere #D-003: role調停の deferral 判定で「ペア相手の offer が新しい」とみなす上限(ms)。
     /// この時間内に作られた offer なら相手は今まさに接続を試みていると判断して譲歩する。
@@ -59,16 +53,16 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     private const int RoleDeferFreshnessMs = 60_000;
 
     /// <summary>rere PR#8 #F2: role調停で listener に委譲した後、listener が実際に接続を確立 (State=Connected)
-    /// するまで待つ上限(秒)。委譲先が answerer 経路で TCP(5s)→UDP(8s)→relay を試す全体時間をカバーする値
+    /// するまで待つ上限(秒)。委譲先が answerer 経路で TCP(5s)→UDP(8s) を試す全体時間をカバーする値
     /// (<see cref="ProbeOverallTimeoutSeconds"/> と同等)。時間内に確立できなければ通常 offerer 経路へ
     /// フォールバックする (per-sender ノード #D-003 で同時 offer は安全なので回帰しない)。</summary>
     private const int RoleDeferListenTimeoutSeconds = 15;
 
     /// <summary>送信起点の <see cref="ConnectToPeerAsync"/> が「同じ peer の接続が既に確立途中」だったときに、
-    /// それを中断せず完走を待つ上限(ms)。着信(answer)側の確立は TCP(5s)→UDP(8s)→リレー合流(15s) と進むため、
+    /// それを中断せず完走を待つ上限(ms)。着信(answer)側の確立は TCP(5s)→UDP(8s) と進むため、
     /// その全体をカバーする値にする。
-    /// ⚠️ この待ちが無いと、リレー合流待ちまで進んだ着信接続をユーザーの「送信」操作が問答無用で破棄し、
-    /// さらに offerer 経路のシグナリング削除で相手の offer まで消してしまう。相手は既にリレーで待機しているので
+    /// ⚠️ この待ちが無いと、UDP ホールパンチ中まで進んだ着信接続をユーザーの「送信」操作が問答無用で破棄し、
+    /// さらに offerer 経路のシグナリング削除で相手の offer まで消してしまう。相手は既に answer 側として待機しているので
     /// 誰も answer を返さず、20s 後に PeerUnreachableException（相手から応答がありません）で必ず失敗する
     /// （2026-07-28 実測。相手はオンラインで到達可能だった）。</summary>
     private const int InFlightConnectJoinMs = 30_000;
@@ -82,8 +76,10 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     /// <summary>Answer 側が TCP 成功を通知する route 値。</summary>
     private const string RouteDirect = "direct";
 
-    /// <summary>Answer 側が TCP 失敗を通知する route 値（STUN/リレーへ遷移）。</summary>
-    private const string RouteNeedRelay = "needRelay";
+    /// <summary>Answer 側が TCP 失敗を通知する route 値（Offer 側は STUN/UDP ホールパンチへ遷移）。
+    /// 受信側は <see cref="RouteDirect"/> との一致だけを見て、それ以外（旧版が送る "needRelay" を含む）は
+    /// 一律「TCP 失敗」として扱う。</summary>
+    private const string RouteTcpFailed = "tcpFailed";
 
     /// <summary>CF 使用量削減: 着信 listener のアイドルポーリング間隔（ms）。
     /// 接続ノック（relay Worker が offer/probe 書込時に inbox WS へ push する合図）が主検知経路で、
@@ -217,9 +213,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     /// </summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _seenPairingIds = new();
 
-    /// <summary>WebSocket リレーサーバーの URL。null の場合はリレーなし（TCP 直接のみ）。</summary>
-    public string? RelayUrl { get; set; }
-
     // rere #B1-007: State は listener タスク / ConnectToPeerAsync / WaitForListenerConnectedAsync の
     // spin-read が複数スレッドから読み書きする。_connectingByListener は volatile なのに State は plain
     // auto-property で可視性保証がなく、弱いメモリモデルの ARM (osx/win/linux-arm64) で更新が遅延しうる。
@@ -289,13 +282,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     /// <summary>認証完了を待つデリゲート（CF=CfTokenProvider.EnsureTokenAsync）。</summary>
     private readonly Func<CancellationToken, Task>? _ensureAuthAsync;
 
-    /// <summary>リレー WebSocket に付与する cfToken の取得デリゲート（CF=CfTokenProvider.GetCfTokenAsync）。
-    ///
-    /// サーバーは Bearer があれば署名・pairId 当事者・D1 台帳を検証し、invalid bearer を legacy へ
-    /// 降格しない。現在は出荷済み旧版のため `optional/transition` で、Bearer 無しだけを IP rate limit と
-    /// legacy 小 quota の互換枠へ通す。`required` への反転は旧版の普及確認後に行う。null 許容はテスト用。</summary>
-    private readonly Func<Task<string>>? _bearerTokenAsync;
-
     /// <summary>signaling 実装を生成する。</summary>
     private ISignalingService NewSignaling() => _signalingFactory();
 
@@ -315,10 +301,8 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     public ConnectionService(string deviceId, string displayName,
         DeviceIdentity? identity = null, IPeerRegistryService? peerRegistry = null, ISettingsService? settings = null,
         PendingPairDeleteQueue? pendingPairDeleteQueue = null,
-        Func<ISignalingService>? signalingFactory = null, Func<CancellationToken, Task>? ensureAuthAsync = null,
-        Func<Task<string>>? bearerTokenAsync = null)
+        Func<ISignalingService>? signalingFactory = null, Func<CancellationToken, Task>? ensureAuthAsync = null)
     {
-        _bearerTokenAsync = bearerTokenAsync;
         _deviceId = deviceId;
         _displayName = displayName;
         _identity = identity;
@@ -673,7 +657,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
 
     /// <summary>
     /// バックグラウンドで Offer（接続情報）をポーリングし、
-    /// 検知したら TCP 接続 / WebSocket リレー接続を確立する。
+    /// 検知したら TCP 接続 / UDP ホールパンチを確立する。
     /// </summary>
     /// <summary>
     /// 着信 listener の安全網ポーリング間隔を決める。
@@ -862,18 +846,18 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                     Ips = TcpDirectTransport.GetLocalIpAddresses(),
                     Port = 0,
                     Connected = connected,
-                    Route = connected ? RouteDirect : RouteNeedRelay,
+                    Route = connected ? RouteDirect : RouteTcpFailed,
                     From = _deviceId,  // rere #D-001: answer にも送信元 deviceId を載せ offer と対称化 (MITM 検証用)
                 };
                 var answerJson = SerializeConnectionInfo(answerInfo);
                 await sig.SendSdpAnswerAsync(pairId, _deviceId, answerJson, ct);
 
                 // ② TCP 失敗時: UDP ホールパンチを試行
-                // offer-v1 には STUN 情報が無い（Offer 側は answer=needRelay を受信した後に STUN し、
+                // offer-v1 には STUN 情報が無い（Offer 側は TCP 失敗の answer を受信した後に STUN し、
                 // ExternalIp 付きの offer を同じノードへ上書き再送する遅延 STUN 設計）。ここで offer を
                 // 読み直して ExternalIp が載るのを待ってから UDP を試みる。これが無いと最初に読んだ
                 // offer-v1 の ExternalIp が常に空 → UDP を一切起動せず（自分の endpoint も publish せず）
-                // cross-NAT では必ずリレーへ落ちていた（Answer 側が UDP ホールパンチに到達しない構造バグの修正）。
+                // cross-NAT では必ず接続失敗になる（Answer 側が UDP ホールパンチに到達しない構造バグの修正）。
                 if (!connected)
                 {
                     var udpOffer = await WaitForOfferExternalIpAsync(sig, pairId, offer, peerId, ct);
@@ -884,16 +868,11 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                     }
                 }
 
-                // ③ UDP 失敗時: WebSocket リレーにフォールバック
-                if (!connected)
-                {
-                    StatusMessageChanged?.Invoke(this, "Status.Phase.Relay");
-                    connected = await TryRelayConnectAsync(session, pairId, "answer", peerId, ct);
-                }
-
+                // TCP / UDP ともに失敗した場合は接続失敗として扱う（中継経路は持たない）
                 if (!connected)
                 {
                     Util.Logger.Log("全接続方法が失敗", Util.LogLevel.Error);
+                    DiscardFailedTransport(session, peerId);
                     session.State = PeerState.Disconnected;
                     SetState(PeerState.Disconnected);
                     minCreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -920,7 +899,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 // 監視停止 (ピア切替 / ピア削除 / 接続開始) によるキャンセル。着信 offer 処理中
-                // (リレー試行中など) に中断された場合、Connecting のまま残すと次の監視ループが
+                // (UDP ホールパンチ試行中など) に中断された場合、Connecting のまま残すと次の監視ループが
                 // 「接続中」と誤認して着信を永久に処理できなくなるため、自分が立てた Connecting に
                 // 限り後始末して Disconnected へ戻す (ConnectToPeerAsync のキャンセル経路と対称)。
                 // Stage 4: per-Session の ConnectingByListener / State を見る（別 peer の状態に左右されない）。
@@ -997,7 +976,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                 }
                 catch
                 {
-                    // TCP 失敗 = 別ネットワーク。probe 側で StunAssisted / Relay 推定にフォールバック
+                    // TCP 失敗 = 別ネットワーク。probe 側で StunAssisted 推定にフォールバック
                 }
             }
 
@@ -1007,7 +986,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                 Port = 0,
                 Probe = true,
                 Connected = connected,
-                Route = connected ? RouteDirect : RouteNeedRelay,
+                Route = connected ? RouteDirect : RouteTcpFailed,
                 From = _deviceId,
                 // v1.0.38 review fix v12: 受信した offer の Nonce をそのまま echo する。
                 // probe sender 側がこの nonce を見て「自分宛 answer か / 相手の別 probe か」を判別する
@@ -1036,8 +1015,8 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         var session = _sessions.GetOrAdd(peerId, id => new ConnectionSession(id));
 
         // ① 同じ peer の接続が既に確立途中なら、中断せず完走を待って相乗りする。
-        // ユーザーの「送信」は未接続なら必ずここへ来るため、着信(answer)側がリレー合流待ちまで進んだ接続を
-        // 送信操作が破棄してしまうと、相手は既にリレーで待っているのに誰も応答せず必ず失敗する（§InFlightConnectJoinMs）。
+        // ユーザーの「送信」は未接続なら必ずここへ来るため、着信(answer)側が UDP ホールパンチ中まで進んだ接続を
+        // 送信操作が破棄してしまうと、相手は既に answer 側として待っているのに誰も応答せず必ず失敗する（§InFlightConnectJoinMs）。
         // ゲートを取る前に状態を見るだけなので、孤児ポーラーを抱えた自己デッドロックは起きない。
         if (session.State == PeerState.Connecting)
         {
@@ -1090,7 +1069,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             // rere #D-003: role調停。deviceId 序列で「主 offerer(小) / 譲歩側(大)」を決める。
             // 譲歩側は、ペア相手由来の *新しい* offer が既に出ていれば自分の offer を送らず、着信監視
             // (answerer 経路) に処理を委ねて即 return する。これで双方が同時に接続した際の offer 相互上書き
-            // (両者 offerer になり相手の answer を待ち続けてデッドロック → 失敗/不要リレー) を緩和する。
+            // (両者 offerer になり相手の answer を待ち続けてデッドロック → 接続失敗) を緩和する。
             // schema 不変・既存 answerer 経路の再利用・最悪でも現状維持(回帰なし)。鮮度ゲートで過去の
             // 放置 offer による誤譲歩を防ぐ。完全な同時ウィンドウ解消は per-role offer node 化が必要(設計課題)。
             if (string.CompareOrdinal(_deviceId, peerId) > 0)
@@ -1197,7 +1176,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             {
                 Ips = localIps,
                 Port = port,
-                RelayUrl = RelayUrl,
                 From = _deviceId,  // v1.0.38 review fix v2: 通常 offer にも From をセット (受信側が自己 offer を無視するため)
             };
             var offerJson = SerializeConnectionInfo(offerInfo);
@@ -1215,7 +1193,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             // answerJson==null 経路でエラーに落ちる。TCP 成功時は下のブロックで AnswerConfirmWaitSeconds に
             // 再スケジュールするので正常系には影響しない (LAN の TCP accept は通常 1s 未満で先に完了する)。
             // answer 先着 (else 分岐) では answerCts.Token の唯一の consumer (answerTask) が完了済みのため、
-            // 後続 STUN/UDP/relay (いずれも linked トークン使用) の最中に 20s が発火しても下流に無影響。
+            // 後続 STUN/UDP (いずれも linked トークン使用) の最中に 20s が発火しても下流に無影響。
             answerCts.CancelAfter(TimeSpan.FromSeconds(OfferAnswerWaitSeconds));
             var tcpAcceptTask = tcpTransport.AcceptAsync(linked);
             var answerTask = sessionSig.WaitForAnswerAsync(pairId, peerId, answerCts.Token);
@@ -1270,7 +1248,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                     // linked 未発火の OCE = answerCts の全体タイムアウト (OfferAnswerWaitSeconds)。相手から
                     // answer が来ず TCP も来なかった = シグナリング不成立。旧コードはこの分岐が無く (answerCts に
                     // CancelAfter 未設定だったため) WhenAny が永久待機し「待機中」固着していた。answerJson は
-                    // null のままにし、下の null 分岐で明示エラーに落とす (相手不在なのでリレーも来ず即エラーが妥当)。
+                    // null のままにし、下の null 分岐で明示エラーに落とす (相手不在なので即エラーが妥当)。
                     answerTimedOut = true;
                     Util.Logger.Log(
                         $"Answer 待機タイムアウト ({OfferAnswerWaitSeconds}s, 相手未応答)", Util.LogLevel.Warning);
@@ -1320,7 +1298,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                         Port = port,
                         ExternalIp = stunResult.Value.ip,
                         ExternalPort = stunResult.Value.port,
-                        RelayUrl = RelayUrl,
                         From = _deviceId,  // v1.0.38 review fix v2
                     };
                     await sessionSig.SendSdpOfferAsync(pairId, _deviceId, SerializeConnectionInfo(updatedOffer), linked);
@@ -1335,13 +1312,12 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                     udpTransport.Dispose();
                 }
 
-                // ④ WebSocket リレーにフォールバック
+                // TCP / UDP ともに失敗した場合は接続失敗として扱う（中継経路は持たない）。
+                // UDP 試行で attach 済みの失効 transport を session から外してから、外側 catch で Error へ遷移させる。
                 if (!connected)
                 {
-                    StatusMessageChanged?.Invoke(this, "Status.Phase.Relay");
-                    var relayConnected = await TryRelayConnectAsync(session, pairId, "offer", peerId, linked);
-                    if (!relayConnected)
-                        throw new InvalidOperationException(App.Text("Connection.Error.AllFailed"));
+                    DiscardFailedTransport(session, peerId);
+                    throw new InvalidOperationException(App.Text("Connection.Error.AllFailed"));
                 }
             }
 
@@ -1463,7 +1439,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     /// メインの <see cref="_signaling"/> / <see cref="_transport"/> / <see cref="State"/> には触らず、
     /// 一時的な signaling (NewSignaling()) と transport を使う。着信監視 (StartListeningForConnection) は
     /// Probe 中だけ停止して、競合を避ける。
-    /// TCP/UDP のみ実試行、リレーは推定（Cloudflare Workers の DO duration コスト回避）。
+    /// 実試行は TCP のみで、TCP 失敗時は STUN/UDP 経由と推定する（実際の転送で確定する）。
     /// </summary>
     public async Task<ConnectionRoute> ProbeRouteAsync(string peerId, CancellationToken ct = default)
     {
@@ -1524,7 +1500,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             {
                 Ips = localIps,
                 Port = port,
-                RelayUrl = RelayUrl,
                 Probe = true,
                 From = _deviceId,  // listening 側で probeOffer.From == _deviceId は無視 (自己 probe スキップ)
                 Nonce = probeNonce,  // v12: answer 側に echo してもらって自分宛 answer かを判別
@@ -1539,7 +1514,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             //     - WaitForSdpAsync(offer, 5s) で待機中に probe offer 到着 → 5s 後 next iter
             //     - TryReadProbeOfferAsync で検出 (即時)
             //     - HandleProbeOfferAsync の TCP connect 5s (TcpConnectTimeoutSeconds)
-            //     - probeSig.SendProbeAnswerAsync (relay への write 1-2s)
+            //     - probeSig.SendProbeAnswerAsync (シグナリングへの write 1-2s)
             //   合計 ~13s なので 15s に設定 (旧 7s では非 LAN ピアで answer が間に合わずに Unknown)
             using var stageCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             stageCts.CancelAfter(TimeSpan.FromSeconds(ProbeOverallTimeoutSeconds));
@@ -1598,7 +1573,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                     else
                     {
                         // v1.0.38 review fix v7: Answer 側が TCP 失敗を実際に報告した時のみ StunAssisted 推定
-                        // (relay 可能性もあるが実 transfer で確定 / overwrite される)
+                        // (実 transfer で確定 / overwrite される)
                         Util.Logger.Log("Probe: Answer 側で TCP 失敗報告 → StunAssisted 推定 (実 transfer で確定)");
                         resultRoute = ConnectionRoute.StunAssisted;
                     }
@@ -1964,7 +1939,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             // SetConnected〜attach の窓(HolePunchAsync の Task.Delay 最大200ms)に届く最初のアプリデータ
             // (FileMeta/SecureHello)を取りこぼさない。確立前に届く DATA は HandleData の !IsConnected ガードで
             // ドロップされ送信側の再送に委ねられる。UDP 失敗時は attach 済み udpTransport が残るが、次経路
-            // (リレー)の DetachTransportEvents+Dispose で確実に掃除される。
+            // 接続失敗時は DiscardFailedTransport（DetachTransportEvents+Dispose）で確実に掃除される。
             // Stage 4: 当該 Session 内の旧 transport だけ畳む（別 peer の transport を巻き込まない）。
             var prev = session.Transport;
             if (prev != null && !ReferenceEquals(prev, udpTransport))
@@ -1987,7 +1962,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // ユーザーの転送キャンセル / 接続置換。false (UDP 失敗) に変換するとキャンセル後も
-            // リレー試行へ進んでしまうため、キャンセルとして伝播する (リレー段の rethrow と対称)
+            // 「全接続方法が失敗」の Error 扱いになってしまうため、キャンセルとして伝播する
             udpTransport.Dispose();
             throw;
         }
@@ -2001,9 +1976,9 @@ public sealed class ConnectionService : IConnectionService, IDisposable
 
     /// <summary>
     /// Answer 側が UDP ホールパンチへ進む前に、ExternalIp（STUN 後送り）が載った offer を待つ。
-    /// 既に ExternalIp を持つ offer ならそのまま返す。持たない場合は Offer 側が answer=needRelay 受信後に
+    /// 既に ExternalIp を持つ offer ならそのまま返す。持たない場合は Offer 側が TCP 失敗の answer 受信後に
     /// 上書き再送する offer-v2 を最大 8 秒ポーリングして取得する（Offer 側の endpoint 待ち 10 秒に収める）。
-    /// MITM 防御（offer.From == ペア相手）は再読み込み分にも適用する。取得できなければ null（→ リレーへ）。
+    /// MITM 防御（offer.From == ペア相手）は再読み込み分にも適用する。取得できなければ null（→ 接続失敗）。
     /// </summary>
     private async Task<ConnectionInfo?> WaitForOfferExternalIpAsync(
         ISignalingService sig, string pairId, ConnectionInfo initialOffer, string peerId, CancellationToken ct)
@@ -2033,8 +2008,8 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // 8 秒以内に ExternalIp 付き offer が来なかった（Offer 側 STUN 失敗等）→ リレーへ委ねる。
-            Util.Logger.Log("offer の外部エンドポイント待機タイムアウト → リレーへフォールバック", Util.LogLevel.Warning);
+            // 8 秒以内に ExternalIp 付き offer が来なかった（Offer 側 STUN 失敗等）→ 接続失敗として扱う。
+            Util.Logger.Log("offer の外部エンドポイント待機タイムアウト → UDP ホールパンチ不可", Util.LogLevel.Warning);
         }
         return null;
     }
@@ -2094,8 +2069,8 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // 監視停止によるキャンセル。false (UDP 失敗) に変換するとキャンセル後もリレー試行へ
-            // 進んでしまうため、キャンセルとして伝播する (Offer 側 / リレー段の rethrow と対称。
+            // 監視停止によるキャンセル。false (UDP 失敗) に変換するとキャンセル後も
+            // 「全接続方法が失敗」の扱いになってしまうため、キャンセルとして伝播する (Offer 側と対称。
             // listener 側のキャンセル catch が状態復旧を行う)
             udpTransport?.Dispose();
             throw;
@@ -2104,61 +2079,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         {
             Util.Logger.Log($"UDP ホールパンチ（Answer 側）失敗: {ex.Message}", Util.LogLevel.Warning);
             udpTransport?.Dispose();
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// WebSocket リレー接続を試行する。
-    /// Stage 4: session を受けて当該 peer の Session.Transport を権威に書く。
-    /// </summary>
-    private async Task<bool> TryRelayConnectAsync(ConnectionSession session, string pairId, string role, string peerId, CancellationToken ct)
-    {
-        if (string.IsNullOrEmpty(RelayUrl))
-        {
-            Util.Logger.Log("リレーURL 未設定のためフォールバック不可", Util.LogLevel.Warning);
-            return false;
-        }
-
-        WebSocketRelayTransport? relayTransport = null;
-        try
-        {
-            // リレーは実データを Cloudflare 経由で流す最終手段なので、接続直前に
-            // cfToken の期限を確認・更新する。直前までの TCP/UDP 試行中に token が
-            // 期限切れになっていても、古い Bearer を RelayDO へ送らない。
-            if (_ensureAuthAsync != null)
-                await _ensureAuthAsync(ct);
-
-            Util.Logger.Log($"WebSocket リレー接続試行: role={role}");
-            // 複数ペア同時接続対応 Stage 1: peerId を transport へ伝播。
-            relayTransport = new WebSocketRelayTransport(RelayUrl, pairId, role, peerId, _bearerTokenAsync);
-            using var relayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            relayCts.CancelAfter(TimeSpan.FromSeconds(RelayPeerWaitSeconds));
-            await relayTransport.ConnectAsync(relayCts.Token);
-
-            // Stage 4: 当該 Session 内の旧 transport だけ畳む。
-            var prev = session.Transport;
-            if (prev != null && !ReferenceEquals(prev, relayTransport))
-            {
-                DetachTransportEvents(peerId, prev);
-                prev.Dispose();
-            }
-            session.Transport = relayTransport;
-            _transport = relayTransport;  // 単数は primary alias
-            AttachTransportEvents(peerId, relayTransport);
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            // ユーザーの転送キャンセル / 接続置換。false (リレー失敗) に変換すると上位が
-            // 「全ての接続方法が失敗」の Error 扱いにするため、キャンセルとして伝播する
-            relayTransport?.Dispose();
-            throw;
-        }
-        catch (Exception ex)
-        {
-            relayTransport?.Dispose();
-            Util.Logger.Log($"WebSocket リレー接続失敗: {ex.Message}", Util.LogLevel.Warning);
             return false;
         }
     }
@@ -2207,10 +2127,26 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         transport.RouteChanged += routeChanged;
 
         // PR#5 Codex 指摘: transport が ConnectAsync 中（Attach 前）に RouteChanged を発火済みだと
-        // Route が Unknown のまま残り、リレー経路のフロー制御ガードが誤って無効化される。
+        // Route が Unknown のまま残り、経路表示が更新されない。
         // Attach 時点の現在値を即時同期して取りこぼしを防ぐ。Stage 3b では Session.Route 経由で判定する。
         if (transport.Route != ConnectionRoute.Unknown && transport.Route != session.Route)
             OnSessionRouteChanged(peerId, transport, transport.Route);
+    }
+
+    /// <summary>
+    /// 全接続方法（TCP / UDP）の失敗後に、session に残った失効 transport（UDP 試行で attach 済みのもの）を
+    /// イベント解除・破棄し、単数 alias も同じ transport を指していれば掃除する。
+    /// </summary>
+    private void DiscardFailedTransport(ConnectionSession session, string peerId)
+    {
+        var failed = session.Transport;
+        if (failed == null) return;
+        // UDP は attach 時点で経路が StunAssisted に同期済み。全失敗後も P2P 表示が残らないよう Unknown に戻す。
+        OnSessionRouteChanged(peerId, failed, ConnectionRoute.Unknown);
+        DetachTransportEvents(peerId, failed);
+        try { failed.Dispose(); } catch { /* 既に Dispose 済み等 */ }
+        session.Transport = null;
+        if (ReferenceEquals(_transport, failed)) _transport = null;
     }
 
     private void DetachTransportEvents(string peerId, ITransport? transport)
@@ -2993,17 +2929,14 @@ public sealed class ConnectionInfo
     [JsonPropertyName("externalPort")]
     public int ExternalPort { get; set; }
 
-    /// <summary>WebSocket リレーサーバーの URL（NAT 越え用フォールバック）。</summary>
-    [JsonPropertyName("relayUrl")]
-    public string? RelayUrl { get; set; }
-
     /// <summary>接続確認フラグ（Answer 側が true を返す）。</summary>
     [JsonPropertyName("connected")]
     public bool Connected { get; set; }
 
     /// <summary>
     /// Answer 側が TCP 接続結果を通知するフィールド。
-    /// "direct" = TCP 成功、"needRelay" = TCP 失敗（Offer 側は STUN/リレーへ遷移）。
+    /// "direct" = TCP 成功、"tcpFailed" = TCP 失敗（Offer 側は STUN/UDP ホールパンチへ遷移）。
+    /// 受信側は "direct" との一致だけを見る（旧版が送る "needRelay" などその他の値は TCP 失敗扱い）。
     /// </summary>
     [JsonPropertyName("route")]
     public string? Route { get; set; }

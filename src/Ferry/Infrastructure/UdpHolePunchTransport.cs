@@ -198,7 +198,7 @@ public sealed class UdpHolePunchTransport : ITransport
         _pendingMessages[(uint)msgId] = pending;
 
         // rere #B1-007: 相手プロセス消滅などで ACK が永久に返らないと、_windowSem (Release は ACK 経路のみ)
-        // と Completion 待ちが hang する。ct を渡さない fire-and-forget 呼び出し (FlowAck/Reject/Pong) でも
+        // と Completion 待ちが hang する。ct を渡さない fire-and-forget 呼び出し (Reject/Pong) でも
         // 有界になるよう、送信単位のデッドラインを設ける
         using var deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadlineCts.CancelAfter(TimeSpan.FromMilliseconds(SendDeadlineMs));

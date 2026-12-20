@@ -12,7 +12,6 @@ public class AppSettingsTests
         // CF 単独完結 Step 6: Firebase 系定数は撤去し、CF 経路の定数のみ検証する。
         Assert.StartsWith("https://", Ferry.AppConstants.CfApiBaseUrl);
         Assert.StartsWith("https://", Ferry.AppConstants.CfBridgePageUrl);
-        Assert.StartsWith("wss://", Ferry.AppConstants.RelayUrl);
     }
 
     [Fact]

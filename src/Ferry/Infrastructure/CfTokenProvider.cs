@@ -46,7 +46,7 @@ public sealed class CfTokenProvider : IDisposable
     /// <summary>fresh な cfToken を返す。未取得または期限切れなら取得完了まで待つ。</summary>
     public async Task<string> GetCfTokenAsync()
     {
-        // Relay の WebSocket callback など、呼び出し側が先に EnsureTokenAsync を呼ばない経路でも
+        // signaling の WebSocket callback など、呼び出し側が先に EnsureTokenAsync を呼ばない経路でも
         // 期限切れトークンを Bearer に載せない。EnsureTokenAsync は semaphore で直列化されるため、
         // 通常の signaling 呼び出しとの同時実行も既存契約のまま保てる。
         if (!IsFresh())
@@ -107,7 +107,7 @@ public sealed class CfTokenProvider : IDisposable
     {
         // rere レビュー #C-07: サーバーが CLOCK_SKEW とともに返す serverTime を反映する。
         // PC の時計がずれていると /auth/token が 400 を返し続け、cfToken が取れず
-        // シグナリング・プレゼンス・ペアリング・リレーが全滅する（UI には専用の説明も出ない）。
+        // シグナリング・プレゼンス・ペアリングが全滅する（UI には専用の説明も出ない）。
         // サーバーは正しい時刻を渡してくれているので、それを offset として保持して再署名する。
         var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + Volatile.Read(ref _serverTimeOffsetMs);
         var pubKeySpki = _identity.PublicKeyBase64Url;

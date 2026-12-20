@@ -9,7 +9,7 @@ namespace Ferry.Infrastructure;
 ///
 /// 各 transport は 1:1 (1 transport = 1 peer) なのでコンストラクタ注入された <see cref="PeerId"/> を
 /// 全 Invoke に付帯する。受信側はイベント引数を権威値として TransferItem.PeerId / _transferPeerId 索引に
-/// 設定し、SendFlowAckAsync / SendRejectFireAndForget / フロー制御 Route 判定の返送先確定にも使う。
+/// 設定し、SendRejectFireAndForget などの返送先確定にも使う。
 ///
 /// 値タプル <c>EventHandler&lt;(string, byte[])&gt;</c> ではなく EventArgs 派生にしたのは、
 /// 将来 Route 等を載せる余地と AOT 安全性（リフレクション/シリアライズ誘惑回避）のため。

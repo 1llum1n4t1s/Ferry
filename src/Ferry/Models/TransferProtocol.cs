@@ -30,12 +30,10 @@ public static class TransferProtocol
     /// AutoAcceptFileTransfer=true の場合、受信側は FileMeta 受信直後に自動で送信する。</summary>
     public const byte FileApprove = 0x06;
 
-    /// <summary>受信側 → 送信側のフロー制御 ACK [TransferId (16byte)] [receivedChunkCount (4byte, BigEndian)]。
-    /// v1.0.46 で追加。リレー経路 (WebSocket) には TCP のような end-to-end バックプレッシャーが無く、
-    /// 送信側が受信側のドレイン速度を超えてチャンクを流し込むと Cloudflare 中継バッファが膨張して
-    /// 接続が切断される (大容量ファイルが転送開始 ~55秒で死ぬ現象)。受信側が一定チャンクごとに
-    /// 書き込み済みチャンク数をこの ACK で返し、送信側は <see cref="FlowControlWindowChunks"/> を超えて
-    /// 先行しないよう待機することで中継バッファを一定量に抑える。</summary>
+    /// <summary>【廃止・受信のみ互換】旧版がリレー経路のフロー制御用に送っていた ACK
+    /// [TransferId (16byte)] [receivedChunkCount (4byte, BigEndian)]。
+    /// リレー経路の撤去に伴い現行版は送受信ともフロー制御を持たない。旧版の受信側から届いた場合に
+    /// 「不明メッセージ」警告を出さず無視するため、種別番号だけを予約として残す（再利用しない）。</summary>
     public const byte FileFlowAck = 0x07;
 
     /// <summary>フォルダ送信操作の終了 [BatchId 16byte]。旧版は未知メッセージとして無視する。</summary>
@@ -77,22 +75,6 @@ public static class TransferProtocol
     /// <summary>送信バッファ閾値 (256KB)。これを超えたら送信を一時停止する。
     /// ChunkSize 4 倍化に合わせて閾値も 4 倍に拡大。</summary>
     public const int BufferedAmountThreshold = 262_144;
-
-    /// <summary>FlowAck メッセージ長 = 種別(1) + TransferId(16) + receivedChunkCount(4)。</summary>
-    public const int FlowAckSize = 1 + 16 + 4;
-
-    /// <summary>フロー制御ウィンドウ (チャンク数)。送信側は受信側が書き込み済みのチャンクから
-    /// 最大この数だけ先行できる。512 chunks × 64KB = 32MB。
-    /// Cloudflare Durable Object は 1 インスタンス 128MB メモリ割当で、その送信 WebSocket は
-    /// backpressure 未実装 (workerd#988) のため受信側ドレイン未了分を DO メモリ内にキューする。
-    /// リレー DO に積まれる未ドレイン分 ≒ 送信先行 32MB + wire/受信 OS バッファ数MB ≈ 最悪 ~40MB で、
-    /// 128MB 上限に対し約 3〜4 倍マージン。これが v1.0.46 以前の「~55秒で DO がメモリ超過リセット → 切断」を解消した実証値。
-    /// 縮める (例 64=4MB) と高 RTT 経路で帯域遅延積を満たせずスループットが落ちるため非推奨。</summary>
-    public const int FlowControlWindowChunks = 512;
-
-    /// <summary>受信側が FlowAck を送る間隔 (チャンク数)。64 chunks = 4MB ごと。
-    /// ウィンドウ (512) の 1/8 刻みで送ることで送信側のウィンドウ待機を滑らかに解消する。</summary>
-    public const int FlowAckIntervalChunks = 64;
 
     /// <summary>受信を受け付ける FileSize の絶対上限 (1TB)。
     /// rere #A2-001: <see cref="Infrastructure.FileChunker.CalculateTotalChunks"/> の int キャストは

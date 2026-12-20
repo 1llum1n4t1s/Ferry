@@ -22,6 +22,6 @@ Step 6 は Step 5 の後、観測期間を数バージョン置いてから着�
 ## テスト
 
 - relay（vitest）: token の mint / verify、当事者でない場合の 403、sender キーの強制、nonce 検証、alarm cleanup
-- quota: 強整合の予約、各枠、同時 room、breaker、frame 上限、異常切断時の全量消費、invalid bearer を legacy に落とさないこと
+- quota（当時。リレー転送とともに 2026-12-20 に撤去済み）: 強整合の予約、各枠、同時 room、breaker、frame 上限、異常切断時の全量消費、invalid bearer を legacy に落とさないこと
 - C#（xUnit）: poll / backoff / From 検証、inbox の再接続と replay gate、token refresh
 - 2 台実機（別 NAT）: 接続経路ログ、暗号セッション確立、QR ペア成立、unpair の伝播、1h 以上の継続

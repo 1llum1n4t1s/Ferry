@@ -6,7 +6,7 @@
 - Native AOT 向けに、JSON モデル追加時は対応する JsonSerializerContext も更新する。Debug の開発ツールのアタッチは Program.cs の WithDeveloperTools() に集約し、画面側で二重にアタッチしない。起動に関わる変更はビルドだけで終えず、上記のローカル起動で確認する。
 - 暗号ハンドシェイクを変更する場合は、PairSecret を持つペアと旧ペアの互換経路を区別して確認する。認証と転送の不変条件は [DESIGN 詳細](../design/invariants.md) を参照する。
 - settings.json / peers.json の保存は一時ファイルからのリネームと破損 JSON の .corrupt-* 退避を維持する。DeviceId の再生成はペア関係に影響するため、保存・読み込みの変更時は既存 ID の保持を確認する。
-- 受信承認・中断を変更する場合は、ファイル作成待ち中の切断/拒否/取消で状態が復活せず部分ファイルが削除されること、複数 peer 接続で Reject/FlowAck が元の送信 peer に届くこと、同名フォルダの保存先が peer と転送終了をまたいで混在しないことを確認する。
+- 受信承認・中断を変更する場合は、ファイル作成待ち中の切断/拒否/取消で状態が復活せず部分ファイルが削除されること、複数 peer 接続で Reject が元の送信 peer に届くこと、同名フォルダの保存先が peer と転送終了をまたいで混在しないことを確認する。
 - 受信結果 ACK・フォルダ送信バッチを変更する場合は、誤 peer / TransferId / 試行 token の ACK で完了しないこと、結果不明時に自動再送しないこと、終了通知より前のメタデータ間隔で保存先を解放しないこと、旧版との互換経路を回帰検証する。寿命・上限と交渉条件は [DESIGN 詳細](../design/data-flows.md#ファイル転送) を参照する。
 - relay の実装・デプロイ手順は [infra/cloudflare/relay/README.md](../../infra/cloudflare/relay/README.md)、障害切り分けは [docs/operations/runbook.md](../../docs/operations/runbook.md) を参照する。使用量の確認は Cloudflare GraphQL Analytics の workersInvocationsAdaptive / httpRequestsAdaptiveGroups を使う。
 - relay の D1 schema は Worker 配信と別に適用する。認証鍵移行では [relay README の移行手順](../../infra/cloudflare/relay/README.md#論理フェンスでの切替) に従い、承認済み snapshot・フェンス証跡・全件照合を確認してから ready にする。D1 正本への切替後は旧 KV writer / 旧 HMAC 版へロールバックしない。

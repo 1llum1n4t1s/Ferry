@@ -88,7 +88,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">TCP 直接接続を試行中…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">STUN サーバーに問い合わせ中…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP ホールパンチ中…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">リレーサーバーに接続中…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">ウィンドウを表示</x:String>
@@ -157,11 +156,9 @@
   <!-- Route バッジ: 接続経路ごとのラベル / 短縮バッジ / ツールチップ -->
   <x:String x:Key="Text.Route.Lan.Badge" xml:space="preserve">LAN</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">状態取得中</x:String>
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">LAN 直接接続（TCP）— 最速・最高帯域</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">P2P 直接接続（UDP ホールパンチ + STUN）— インターネット越え</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">サーバー経由リレー（TURN/WebSocket）— ファイアウォール越え</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">接続経路を確認中…</x:String>
 
   <!-- v1.0.47: 行ごとの転送操作・受信保存先バー -->

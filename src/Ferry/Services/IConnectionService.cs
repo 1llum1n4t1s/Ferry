@@ -6,7 +6,7 @@ namespace Ferry.Services;
 /// <summary>
 /// 接続管理サービス。
 /// ペアリング（QR スキャン → Bridge ページ経由のマッチング）と
-/// オンデマンド接続（転送時の一時的な P2P / リレー接続）を分離して管理する。
+/// オンデマンド接続（転送時の一時的な P2P 接続）を分離して管理する。
 /// </summary>
 public interface IConnectionService
 {
@@ -37,7 +37,7 @@ public interface IConnectionService
     /// 既存実装/テスト互換のため default で空集合を返す。Stage 4 で全ペア常時 listen を駆動する際に実装側を埋める。</summary>
     IReadOnlyCollection<string> ListeningPeerIds => Array.Empty<string>();
 
-    /// <summary>現在の接続経路（LAN 直接 / STUN P2P / WebSocket リレー）。
+    /// <summary>現在の接続経路（LAN 直接 / STUN P2P）。
     /// 複数ペア同時接続対応 Stage 2: 単数プロパティは『最後に確定したペアの Route』の便宜値。
     /// 送信先 peer の Route を引きたい場合は <see cref="RouteOf"/> を使うこと。</summary>
     ConnectionRoute Route { get; }
@@ -142,14 +142,14 @@ public interface IConnectionService
 
     /// <summary>
     /// ペアリング済みピアに接続する（Offer を作成して送信）。
-    /// シグナリング (PairDO) で接続情報を交換し、TCP 直結 → UDP ホールパンチ → リレーの順に確立する。
+    /// シグナリング (PairDO) で接続情報を交換し、TCP 直結 → UDP ホールパンチの順に確立し、両方失敗したら接続失敗として例外を投げる。
     /// </summary>
     Task ConnectToPeerAsync(string peerId, CancellationToken ct = default);
 
     /// <summary>
     /// 軽量プローブで経路だけ判定して返す（データチャンネルは確立せず即切断）。
-    /// TCP → UDP ホールパンチの順で試行し、両方失敗した場合は <see cref="ConnectionRoute.Relay"/> を推定で返す
-    /// （リレーへの実接続は Cloudflare Workers の DO duration コスト回避のため行わない）。
+    /// 実試行は TCP のみで、TCP が失敗した場合は <see cref="ConnectionRoute.StunAssisted"/> を推定で返す
+    /// （UDP ホールパンチの実試行は行わず、実際の転送で確定する）。
     /// 既に通常接続中（<see cref="PeerState.Connecting"/> / <see cref="PeerState.Connected"/>）の場合は
     /// 現在の <see cref="Route"/> をそのまま返し、何もしない。
     /// メンバーリストの経路バッジを「ファイル送信前から」表示する用途。

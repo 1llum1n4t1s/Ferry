@@ -88,7 +88,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">TCP directum temptatur…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">STUN servitorem interrogat…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP foramen perforatio…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">Per relay coniungitur…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">Fenestram Ostende</x:String>
@@ -174,8 +173,6 @@ Hoc revocari non potest.</x:String>
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">Nexus LAN directus (TCP) — celerrimus, latitudo maxima</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">Nexus P2P directus (perforatio UDP + STUN) — per interrete</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">Per servitorem transmissum (TURN/WebSocket) — muros ignis transit</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">Exploratur</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">Via nexus exploratur…</x:String>
   <x:String x:Key="Text.SaveBar.Open" xml:space="preserve">Aperi plicam servandi</x:String>

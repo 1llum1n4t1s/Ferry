@@ -70,7 +70,6 @@ public sealed partial class PairedPeer : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsConnected))]
     [NotifyPropertyChangedFor(nameof(IsLanRoute))]
     [NotifyPropertyChangedFor(nameof(IsP2pRoute))]
-    [NotifyPropertyChangedFor(nameof(IsRelayRoute))]
     [NotifyPropertyChangedFor(nameof(IsRouteUnknown))]
     [NotifyPropertyChangedFor(nameof(RouteBadgeIcon))]
     [NotifyPropertyChangedFor(nameof(RouteBadgeLabel))]
@@ -128,10 +127,6 @@ public sealed partial class PairedPeer : ObservableObject
     [JsonIgnore]
     public bool IsP2pRoute => Route == ConnectionRoute.StunAssisted;
 
-    /// <summary>WebSocket リレー経由接続中か（バッジ色切替用）。</summary>
-    [JsonIgnore]
-    public bool IsRelayRoute => Route == ConnectionRoute.Relay;
-
     /// <summary>接続経路がまだ確定していない（状態取得前）か。バッジの「状態取得中」dimmed 表示用。</summary>
     [JsonIgnore]
     public bool IsRouteUnknown => Route == ConnectionRoute.Unknown;
@@ -142,7 +137,6 @@ public sealed partial class PairedPeer : ObservableObject
     {
         ConnectionRoute.Direct => "⚡",       // ⚡ 高速ボルト = LAN 直接
         ConnectionRoute.StunAssisted => "✧", // ✧ スター = NAT 越え P2P
-        ConnectionRoute.Relay => "↻",        // ↻ リトライ風矢印 = リレー経由
         _ => "⏳",                            // ⏳ 砂時計 = 経路未確定（状態取得中）
     };
 
@@ -152,7 +146,6 @@ public sealed partial class PairedPeer : ObservableObject
     {
         ConnectionRoute.Direct => App.Text("Route.Lan.Badge"),
         ConnectionRoute.StunAssisted => App.Text("Route.P2p.Badge"),
-        ConnectionRoute.Relay => App.Text("Route.Relay.Badge"),
         _ => App.Text("Route.Unknown.Badge"),
     };
 
@@ -162,7 +155,6 @@ public sealed partial class PairedPeer : ObservableObject
     {
         ConnectionRoute.Direct => App.Text("Route.Lan.Tooltip"),
         ConnectionRoute.StunAssisted => App.Text("Route.P2p.Tooltip"),
-        ConnectionRoute.Relay => App.Text("Route.Relay.Tooltip"),
         _ => App.Text("Route.Unknown.Tooltip"),
     };
 

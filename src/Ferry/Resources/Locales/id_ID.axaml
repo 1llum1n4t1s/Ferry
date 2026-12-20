@@ -88,7 +88,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">Mencoba TCP langsung…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">Mengkueri server STUN…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP hole punching…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">Menghubungkan via relay…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">Tampilkan Jendela</x:String>
@@ -174,8 +173,6 @@ Tindakan ini tidak dapat dibatalkan.</x:String>
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">Koneksi LAN langsung (TCP) — tercepat, bandwidth tertinggi</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">Koneksi P2P langsung (UDP hole punching + STUN) — melintasi internet</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">Direlaikan melalui server (TURN/WebSocket) — dapat menembus firewall</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">Memeriksa</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">Memeriksa rute koneksi…</x:String>
   <x:String x:Key="Text.SaveBar.Open" xml:space="preserve">Buka folder penyimpanan</x:String>

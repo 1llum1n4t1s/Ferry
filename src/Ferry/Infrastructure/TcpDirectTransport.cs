@@ -348,8 +348,7 @@ public sealed class TcpDirectTransport : ITransport
         // IPoE 環境の救済として想定している「end-to-end IPv6 での TCP 直結」は
         // まさにこの WAN 経路なので、自動チューニングに任せた方が速い。
         // 送信側 (SO_SNDBUF) も同様に OS の自動調整へ委ねる。
-        // 低速回線での過大バッファリングはアプリ層のフロー制御（FileFlowAck）とは無関係
-        // （FlowAck はリレー経路専用で、TCP 直結では TCP 自身の輻輳制御が効く）。
+        // 低速回線での過大バッファリングは TCP 自身の輻輳制御に任せる（アプリ層のフロー制御は持たない）。
     }
 
     /// <summary>

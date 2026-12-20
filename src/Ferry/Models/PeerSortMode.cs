@@ -12,7 +12,7 @@ public enum PeerSortMode
     /// <summary>最終転送日時の新しい順。</summary>
     LastTransfer = 1,
 
-    /// <summary>接続経路順（LAN → P2P → リレー → 未確定）。</summary>
+    /// <summary>接続経路順（LAN → P2P → 未確定）。</summary>
     Route = 2,
 
     /// <summary>進行中転送がある相手を優先。</summary>

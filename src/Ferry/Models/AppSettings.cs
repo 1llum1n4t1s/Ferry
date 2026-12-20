@@ -20,7 +20,7 @@ public sealed class AppSettings
     public static string GetDefaultSaveDirectory() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
-    // rere #D-004: Firebase DB / Bridge / Relay の各 URL は攻撃面削減のため settings.json から撤去し、
+    // rere #D-004: Firebase DB / Bridge / リレー転送の各 URL は攻撃面削減のため settings.json から撤去し、
     // 書き換え不可の const (Ferry.AppConstants) に一本化した。旧 settings.json に残る
     // FirebaseDatabaseUrl / BridgePageUrl キーは System.Text.Json が未知キーとして無視し、
     // 次回 SaveAsync で自然に消える（互換上の副作用なし）。UpdateBaseUrl も同方針。
@@ -87,9 +87,6 @@ public sealed class AppSettings
     /// セクション分割は固定で、この値は各セクション内の並び順を決める。System.Text.Json は enum を数値で
     /// 永続化する（AOT source-gen 対応）。旧 settings.json に無ければ既定 Name(0)。</summary>
     public PeerSortMode PeerListSortMode { get; set; } = PeerSortMode.Name;
-
-    // 旧マルチストリーム転送 PoC のフラグ (ForceRelay / RelayStreamCount) は 2026-07 に不採用で撤去。
-    // System.Text.Json は未知プロパティを読み飛ばすため、旧 settings.json に残っていても無害。
 
     // N-1: 旧 Theme / AccentColor / FontSize は ThemeMode と二重定義 + 未実装だったため削除済み
     // テーマは ThemeMode で一元管理する

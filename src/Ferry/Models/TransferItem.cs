@@ -39,12 +39,6 @@ public sealed partial class TransferItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(DisplayInfo))]
     public partial long TransferredBytes { get; set; }
 
-    /// <summary>送信側フロー制御: 受信側 FlowAck が報告した「書き込み済みチャンク数」。
-    /// v1.0.46 追加。SendChunksAsync がこの値を基準にウィンドウを超えて先行しないよう待機する。
-    /// 受信スレッドからの更新 / 送信ループからの読み取りを跨ぐため Volatile で読み書きする。
-    /// プロパティではなくフィールドにしているのは ref (Volatile.Read/Write) に渡すため。</summary>
-    public int FlowAckedChunks;
-
     /// <summary>レート計算用: 転送開始（または一時停止からの再開）時点の TransferredBytes 基準。
     /// 累積平均レートの分子 (TransferredBytes - RateStartBytes) に使う（UI バインド非対象の素フィールド）。</summary>
     public long RateStartBytes;

@@ -11,7 +11,7 @@
 屋号を **Kagayoi** に統一し、配信ドメインを `nephilim.jp` から `kagayoi.com` へ移行した。方針の全体像はユーザーグローバルの `AGENTS.md` §屋号とドメイン を参照する。
 
 - **旧ドメイン `nephilim.jp` は 2026-12-06 に Cloudflare のゾーンごと削除済み**。旧ホスト（`ferry.nephilim.jp` / `relay.ferry.nephilim.jp`）の配信は終了しており、Redirect Rules・Worker route・custom domain も存在しない。
-- 配信は `ferry.kagayoi.com`（R2 `ferry-updates`）、リレーは `watashiba.kagayoi.com`（渡し場）。relay の wrangler の route は `watashiba.kagayoi.com` のみ。
+- 配信は `ferry.kagayoi.com`（R2 `ferry-updates`）、relay Worker（シグナリング・ペアリング）は `watashiba.kagayoi.com`（渡し場）。relay の wrangler の route は `watashiba.kagayoi.com` のみ。
 
 ### ローカルリリースの実行
 

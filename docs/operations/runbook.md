@@ -32,14 +32,13 @@ rere レビュー #F-008 / #F-015 対応で新設。
 | ├ 認証 `/auth/token` | 自前 HMAC bearer (cfToken, 1h) + ECDSA 署名チャレンジ、D1 `device_key_bindings` | 鍵不一致は 401。移行中の未 import や D1 障害は 503 となり、token 更新・新規接続に影響 |
 | ├ シグナリング `/sig/*` | **PairDO** (Durable Object) | 接続確立不可（既存転送は継続） |
 | ├ presence / inbox | **DeviceDO** (Durable Object) | オンライン表示が消え、接続ノックが届かず着信が遅延 |
-| ├ ペア台帳 `/pairs/*`・`/pair/*` | **D1** `ferry_ledger` | 新規ペアリング不可。`/pairs` 404 が続くと remote-unpair 誤検知の恐れ |
-| └ リレー `/ferry-relay` | **RelayDO** (Hibernation 対応) | CGNAT/symmetric NAT 環境で転送不可（TCP/UDP 直結は無事） |
+| └ ペア台帳 `/pairs/*`・`/pair/*` | **D1** `ferry_ledger` | 新規ペアリング不可。`/pairs` 404 が続くと remote-unpair 誤検知の恐れ |
 | **Bridge ページ** | 同 Worker の Static Assets (`public/`) | QR ペアリング不可（コード貼付ペアリングは可） |
 | **配信** (`ferry.kagayoi.com`) | Cloudflare R2 `ferry-updates` | 自動更新・新規ダウンロード不可 |
 | **ランディング** | VPS `/srv/www/lp/ferry/`（Cloudflare 中継あり） | サイト閲覧不可（アプリ動作には影響なし） |
 
-**接続は 3 段フォールバック**: TCP 直結（LAN / IPv6）→ UDP ホールパンチ（STUN）→ WebSocket リレー。
-上位が生きていればリレー障害でも転送できる。
+**接続は 2 段**: TCP 直結（LAN / IPv6）→ UDP ホールパンチ（STUN）。両方失敗したら接続失敗で、
+リレー経由の転送はない（2026-12-20 に撤去）。両側が CGNAT / symmetric NAT の環境では転送できない。
 
 **ログの場所（OS 別）**:
 
@@ -76,8 +75,8 @@ Release ビルドは Info 以上を出力し 7 日保持。アプリのトレイ
    |---|---|
    | ペアリングできない | D1 (`/pair/*`)、cfToken、Bridge ページ → シナリオ A |
    | 相手がずっとオフライン表示 | DeviceDO (presence)、cfToken 失効 → シナリオ B |
-   | ペア済みだが転送が始まらない | 3 段フォールバックのどこかで停止 → シナリオ C |
-   | 転送が途中で切れる | リレー経路のフロー制御 / half-open → シナリオ D |
+   | ペア済みだが転送が始まらない | TCP / UDP のどちらも確立できていない → シナリオ C |
+   | 転送が途中で切れる | 接続の half-open / 回線断 → シナリオ D |
    | 自動更新失敗 | R2 / Velopack manifest → シナリオ E |
 
 4. **サーバー側ログを見る**（拒否理由まで残る）
@@ -138,6 +137,10 @@ bun run --bun wrangler rollback
 
 > ⚠️ `wrangler rollback` は **Worker のコードだけ**を戻す。D1 スキーマは戻らない（下記参照）。
 
+> ⚠️ `wrangler.toml` の migration `v5`（`deleted_classes = ["RelayDO", "RelayQuotaDO"]`、リレー転送の撤去）を含む版を配信すると、
+> 両クラスの保存状態は削除される。`deploy-relay.yml` は `infra/cloudflare/relay/**` の main push で自動配信するため、
+> `v5` を main へ入れる前に配信してよいかを人が判断する。
+
 ### D1 スキーマの適用と rollback
 
 > ⚠️ **`wrangler deploy` は D1 スキーマを適用しない**。`wrangler.toml` の `[[migrations]]` は
@@ -185,7 +188,7 @@ KV の positive / negative はともに古い値を返し得る。単発の一�
    raw SHA / 件数 / 全 D1 行一致 / 競合0を確認して明示 `--activate` する。CLI は operator 証跡を検査・保存し、配信状態を自動観測しない。
 
 旧実行が遅れて KV を更新しても D1 へ取り込まず、遅れて発行した旧 HMAC token は新 version で拒否する。
-既存 WebSocket、認可済み in-flight、発行済み pairing nonce、token 任意の optional relay 経路の失効は保証しない。
+既存 WebSocket、認可済み in-flight、発行済み pairing nonce の失効は保証しない。
 snapshot 後の KV 値を自動 import しない。フェンス後は旧 HMAC や旧 KV writer への rollback を禁止する。
 
 ペア通知の outbox 再送は毎分、session / nonce の cleanup は従来の日次 cron で実行する。片側 DeviceDO が失敗しても nonce や pair を巻き戻さず、宛先別に未配送行を残す。配送期限は元の作成時刻から 1 時間であり、再送で延長しない。調査時は `pairing_outbox` の `attempts` / `next_attempt_at` と Worker ログの配送延期を確認し、解除・再ペア後の古い通知を手動で復活させない。
@@ -232,7 +235,7 @@ bun run --bun wrangler d1 export ferry_ledger --remote --output ferry_ledger_$(d
 
 1. **新 SALT 生成**: `openssl rand -hex 32`
 2. **Workers Secret 更新**: `cd infra/cloudflare/relay && node ./node_modules/wrangler/bin/wrangler.js secret put SALT`（relay README の初期設定と同じ Node.js 経由の呼び出し。値は対話プロンプトへ貼る）
-3. ⚠️ **進行中のリレー転送は切断される**（DO 名が変わり別インスタンスになるため）。閑散時間に実施する
+3. ⚠️ **進行中のシグナリング・presence・inbox 接続は途切れる**（PairDO / DeviceDO の名前が変わり別インスタンスになるため）。確立済みの TCP / UDP 転送はファイル本体が Worker を通らないので続く。閑散時間に実施する
 4. クライアント側の変更は不要（pairId のハッシュ化は relay 内部のみ）
 
 ### CLOUDFLARE_API_TOKEN
@@ -312,7 +315,7 @@ gh run list --workflow deploy-relay.yml --limit 3
 1. `wrangler deploy` の途中失敗、または Worker 自体の障害
 2. Secret（`SALT` / `SESSION_HMAC_SECRET`）消失
 3. Cloudflare Workers の課金・上限超過
-4. Durable Object の障害（PairDO / DeviceDO / RelayDO）
+4. Durable Object の障害（PairDO / DeviceDO）
 
 **確認手順**:
 
@@ -344,7 +347,7 @@ bun run --bun wrangler deployments list
 
 1. ファイアウォール未許可（`FirewallHelper` 失敗 / macOS のローカルネットワーク許可拒否）
 2. STUN 両方（Cloudflare + Google）失敗
-3. リレーへのフォールバックも失敗（RelayDO の 409 = スロット占有、または上限）
+3. TCP 直結と UDP ホールパンチの両方が失敗している（両側が CGNAT / symmetric NAT 等）。リレー経由の転送はないので、この場合は転送できない
 4. 接続ノックが届かず着信検知が遅延している
 
 **確認手順**:
@@ -357,8 +360,8 @@ nslookup stun.l.google.com
 
 クライアントログ（OS 別パスは上表）で以下を確認:
 
-- `接続完了！ 経路:` — `direct` / `stunAssisted` / `relay` のどれで確立したか
-- `TCP 直接接続` `UDP PUNCH` `WebSocket リレー接続開始` — どの段で止まっているか
+- `接続完了！ 経路:` — `Direct`（TCP 直結）/ `StunAssisted`（UDP ホールパンチ）のどちらで確立したか。出ずに失敗した場合は両段が不成立
+- `TCP 直接接続失敗` / `TCP 直接接続タイムアウト` / `UDP ホールパンチ（Offer 側|Answer 側）失敗` — どの段で止まっているか。両方出ていれば TCP / UDP 両方失敗
 - `CF inbox WebSocket 接続成立`（Debug）— ノック経路が生きているか
 
 **復旧手順**:
@@ -366,33 +369,33 @@ nslookup stun.l.google.com
 - (1) Windows は Defender ファイアウォールの受信許可、macOS は「システム設定 → プライバシーとセキュリティ →
       ローカルネットワーク」で Ferry を許可、Linux は ufw/firewalld を手動許可
 - (2) 別 STUN サーバーの検討（`AppConstants` の STUN URL）
-- (3) `wrangler tail` で RelayDO の `409` を確認。CGNAT 環境では直結不可なのでリレー復旧が必須
+- (3) TCP / UDP の両方が失敗する場合の切り分け: 同じ LAN で試して成功するなら Ferry 側の障害ではなく、回線側の NAT 条件が原因。
+      symmetric NAT / CGNAT 環境同士ではホールパンチが成立せず、リレーへのフォールバックもないため**転送できない**（仕様）。
+      両端が IPv6 で到達できる構成（相手側の FW が inbound を許可する IPv6 TCP 直結）か、NAT の緩い回線への切り替えを案内する
 - (4) v1.0.70 以降は inbox WS に KeepAlive タイムアウトがあり half-open を検出する。
       それ以前は最大 15 秒の安全網ポーリング待ちになるので、更新を案内する
 
 ### シナリオ D: 「大きいファイルの転送が途中で切れる」
 
+転送の本体は PC 間の TCP / UDP で、Worker を通らない。サーバー側（Cloudflare）の障害は転送中の切断の原因にならない。
+
 **想定原因**:
 
-1. リレー経路で Durable Object のメモリ上限（128MB）超過
-2. WebSocket の half-open（経路が黙って死んだ）
-3. 受信側のディスク空き容量不足
+1. 経路の half-open（回線が黙って死んだ）
+2. 受信側のディスク空き容量不足
 
 **確認手順**:
 
 クライアントログで:
 
-- `フロー制御 window 発火（受信ドレイン律速に移行）` — 出ていればアプリ層フロー制御は機能している
-- `接続完了！ 経路: relay` — リレー経路かどうか
+- `接続完了！ 経路:` — `Direct`（TCP）か `StunAssisted`（UDP）か
 - 切断のタイミング（転送開始からの経過秒）
 
 **復旧手順**:
 
-- (1) 並列送信数を減らす（複数ファイルを一度にドロップしない）。
-      ⚠️ フロー制御の窓は**転送 1 件あたり** 32MB なので、10 並列だと最大 320MB が DO に積まれうる
-      （既知の課題。[`references/architecture.md`](../../references/architecture.md) のマージン論証は単一転送前提）
-- (2) v1.0.70 以降へ更新（KeepAliveTimeout により half-open を検出）
-- (3) 受信側の空き容量を確認（承認時に `SetLength` で事前確保するため、承認時点でエラーになる）
+- (1) v1.0.70 以降へ更新（KeepAliveTimeout により half-open を検出）
+- (2) 受信側の空き容量を確認（承認時に `SetLength` で事前確保するため、承認時点でエラーになる）
+- (3) 再送する（レジュームは先頭からの再送）
 
 ### シナリオ E: 「自動更新が失敗する / 新規ダウンロードできない」
 
@@ -437,7 +440,7 @@ gh run list --workflow release.yml --limit 3
 - 失敗時に Issue 自動作成（本文からこの runbook のシナリオ B へ誘導）
 - HTTP 応答前の通信失敗は `HTTP 000` と curl 終了コード・エラー内容を Issue に記録
 
-`/health` は必須設定と D1 / KV / quota の binding の readiness を確認し、不備を
+`/health` は必須設定と D1 / KV の binding の readiness を確認し、不備を
 `failed` 配列で返す。D1 / KV への実アクセスは発行しないため、200 でもアクセス障害は
 各ルートの応答とログで切り分ける。
 
@@ -463,7 +466,7 @@ gh run list --workflow release.yml --limit 3
 ### SLO / SLI (将来検討)
 
 - ペアリング成功率: 99% (目標)
-- Relay 稼働率: 99.9% (目標)
+- relay Worker 稼働率: 99.9% (目標)
 - 自動更新成功率: 99% (目標)
 
 ---

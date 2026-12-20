@@ -255,10 +255,10 @@ public static class Logger
     /// <summary>
     /// rere レビュー #C-17: pairId (= "{deviceIdA}_{deviceIdB}" の素の連結) の専用マスキング。
     ///
-    /// pairId は WebSocket リレー室 (/ferry-relay) の入室資格そのもので、かつ deviceId 2 個を
+    /// pairId は signaling の識別子で、かつ deviceId 2 個を
     /// そのまま含む。旧実装は deviceId を MaskDeviceId で伏せながら pairId は Info レベル
     /// (Release でも出力・7 日保持) で生のまま出しており、トレイの「ログフォルダを開く」導線で
-    /// ユーザーがログを共有すると第三者がリレー室へ横入りできる状態だった。
+    /// ユーザーがログを共有すると第三者に deviceId が渡ってしまう状態だった。
     /// 両側を MaskDeviceId で伏せて識別性だけ残す。
     /// </summary>
     public static string MaskPairId(string? pairId)

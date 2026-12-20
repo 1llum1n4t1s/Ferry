@@ -6,12 +6,12 @@
 
 Ferry は、2 台の PC を QR コードまたはワンタイムコードでペアリングし、ファイルまたはフォルダを直接転送するデスクトップアプリである。チャット、サーバー上のファイル保管、クラウド同期は対象に含めない。
 
-転送経路は TCP 直結、STUN を使った UDP ホールパンチ、Cloudflare WebSocket リレーの順に試行する。Cloudflare はペアリング、シグナリング、プレゼンス、着信通知と最終手段の中継を担うが、通常のファイル本体は PC 間で直接流す。
+転送経路は TCP 直結、STUN を使った UDP ホールパンチの順に試行し、両方失敗したら接続失敗とする（リレー経由の転送はない。2026-12-20 に撤去）。両側が symmetric NAT / CGNAT の環境では転送できない。Cloudflare はペアリング、シグナリング、プレゼンス、着信通知を担い、ファイル本体は常に PC 間で直接流す。
 
 ## 構成の要点
 
 - クライアントは .NET 11 / Avalonia（Native AOT、Windows・macOS・Linux）で、UI・ペア管理・接続確立・暗号ハンドシェイク・転送・自動更新を担う。サービスは `App.axaml.cs` で手動に組み立て、DI コンテナは使わない。
-- バックエンドは `watashiba.kagayoi.com` の relay Worker と Durable Objects（PairDO / DeviceDO / RelayDO / RelayQuotaDO）、D1 `ferry_ledger` に集約する。ファイル本体はサーバーに永続保管しない。
+- バックエンドは `watashiba.kagayoi.com` の relay Worker と Durable Objects（PairDO / DeviceDO）、D1 `ferry_ledger` に集約する。ファイル本体はサーバーに永続保管しない。
 - 配布物は R2 `ferry-updates`（`ferry.kagayoi.com`）から Velopack で配信する。
 
 ## 詳細文書
@@ -27,12 +27,11 @@ Ferry は、2 台の PC を QR コードまたはワンタイムコードでペ�
 - [rere-deferred-implementation-plan.md](docs/design/rere-deferred-implementation-plan.md): 2026-06 のレビューで保留した実装項目の計画（履歴資料）。
 - [cf-migration-steps.md](docs/design/cf-migration-steps.md): CF 移行の段階とテスト（履歴資料）。
 - [cf-signaling-endpoints.md](docs/design/cf-signaling-endpoints.md): CF 移行時の認可とエンドポイント対応（履歴資料）。
-- [relay-quota-policy.md](docs/design/relay-quota-policy.md): リレー入室認可と quota。
 - [firebase-auth-rollout.md](docs/design/firebase-auth-rollout.md): Firebase Auth 導入の移行順序・ロールバック（履歴資料）。
 - [firebase-custom-token-auth.md](docs/design/firebase-custom-token-auth.md): Firebase Custom Token 認証（履歴資料）。
 - [firebase-rules-and-nodes.md](docs/design/firebase-rules-and-nodes.md): Firebase ノード構造・rules・脅威モデル（履歴資料）。
 - [pair-deletion-sync.md](docs/design/pair-deletion-sync.md): ペア台帳の書込・同期・削除（Firebase 期の設計）。
 - [secure-channel-plan.md](docs/design/secure-channel-plan.md): E2E 暗号配線の計画（履歴資料）。
-- [udp-reliability-plan.md](docs/design/udp-reliability-plan.md): UDP 信頼性レイヤーとリレー backpressure の計画。
+- [udp-reliability-plan.md](docs/design/udp-reliability-plan.md): UDP 信頼性レイヤーの計画。
 - [deterministic-role-plan.md](docs/design/deterministic-role-plan.md): 同時接続時の role 決定論化の計画。
 - [differential-resume-plan.md](docs/design/differential-resume-plan.md): 差分レジュームの計画。

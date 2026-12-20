@@ -9,7 +9,7 @@
 - **P0-SEC E2E 暗号配線**（#D-001b / A1-001〜004 / A2-002）: ペアシークレット、HMAC 相互認証ゲート、AES-GCM 封筒。最優先。→ [secure-channel-plan.md](secure-channel-plan.md)
 - **D-006 差分レジューム**: 切断時の部分ファイル削除と衝突するため、部分ファイルの寿命から設計し直す。→ [differential-resume-plan.md](differential-resume-plan.md)
 - **D-005 role の決定論化**: deferral の TOCTOU で両者が offerer になり、15〜30s 遅れる問題の根治。→ [deterministic-role-plan.md](deterministic-role-plan.md)
-- **D-004 UDP 信頼性 → QUIC**、および **D-003 リレー backpressure**: → [udp-reliability-plan.md](udp-reliability-plan.md)
+- **D-004 UDP 信頼性 → QUIC**（D-003 リレー backpressure はリレー転送の撤去により対象外）: → [udp-reliability-plan.md](udp-reliability-plan.md)
 - **D-001 複数ペア同時接続**: スタック全体が「同時に 1 ペア」を前提にしている。対応するかは製品方針で決める（1:1 ツールのままなら現状が正しい）。採用する場合は `peerId → ConnectionSession` に集約し、受信の振り分けを transport 直結にする。暫定の止血は、転送中のピアから接続を切り替えるときに VM 層で警告するゲート。
 - **D-002 シグナリング基盤**: RTDB を 400ms で poll していた問題。その後 Cloudflare DO へ移行して解消した（[cf-only-migration.md](cf-only-migration.md)）。
 - **F-003 Firebase Spark 枠の監視**: GCP Cloud Monitoring のアラートで egress を監視する案だった。Firebase の撤去で不要になった。

@@ -2,12 +2,12 @@
 
 [DESIGN.md](../../DESIGN.md) の補足。変更時に崩してはならない条件をまとめる。
 
-- 接続順序は TCP → UDP → relay とし、LAN 直結では STUN も relay も使わない。
+- 接続順序は TCP → UDP ホールパンチの 2 段とし、LAN 直結では STUN を使わない。両段が失敗したら接続失敗とし、リレー経由の転送へ落とさない。
 - TCP / UDP の接続先は `PeerEndpointPolicy` を通し、loopback、multicast、既知の metadata endpoint へ接続しない。
 - 同じ peer の接続確立中に送信操作が来ても、既存接続を cancel せず相乗りする。
 - PairDO の offer / answer / endpoint は sender ごとの key に書き、同時 offer の相互上書きを起こさない。
-- 現行クライアントは fresh な cfToken の取得に失敗したら relay に入らない。Worker の現行値は `RELAY_AUTH_MODE=optional` / `PAIR_LEDGER_MODE=transition` で、旧版は小さい legacy quota のみ使える。invalid bearer は legacy へ降格しない。
-- RelayDO は RelayQuotaDO の lease を入室前に得る。breaker、quota、binding の設定不備で fail closed する。
+- Worker の台帳照合は `PAIR_LEDGER_MODE` に従う。現行値は `transition` で、`required` への反転は旧ペアの移行完了後に行う。
+- 転送ペイロードは Worker を通さない。`/ferry-relay` WebSocket、RelayDO、RelayQuotaDO を再導入しない。
 - PairSecret を持つペアは HMAC 相互認証 + AES-GCM 封筒を常時使う。公開鍵交換前の旧ペアだけが平文互換経路に残る。
 - 認証鍵は D1 で最初に確定した値から変更しない。KV の結果を自動で正本へ取り込まず、移行の不確実さを鍵不一致の 401 に変換しない。切替条件と旧 writer への rollback 禁止は [data-ownership.md](data-ownership.md#認証鍵の移行) に従う。
 - `FileMeta` の受信だけでディスクを変更せず、承認後も保存先外へのパスと既存ファイルの上書きを拒否する。

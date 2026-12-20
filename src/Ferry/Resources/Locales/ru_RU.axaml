@@ -86,7 +86,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">Попытка прямого TCP-соединения…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">Запрос к STUN-серверу…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP hole punching…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">Подключение через ретранслятор…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">Показать окно</x:String>
@@ -188,8 +187,6 @@
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">Прямое подключение по локальной сети (TCP) — самое быстрое, максимальная пропускная способность</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">Прямое P2P-подключение (пробивание UDP + STUN) — через интернет</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">Ретрансляция через сервер (TURN/WebSocket) — проходит через брандмауэры</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">Проверка</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">Проверка маршрута подключения…</x:String>
   <x:String x:Key="Text.Sidebar.AddPeer" xml:space="preserve">Добавить связывание</x:String>

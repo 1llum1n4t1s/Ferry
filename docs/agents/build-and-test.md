@@ -24,7 +24,7 @@ dotnet test tests/Ferry.Tests/Ferry.Tests.csproj --filter "FullyQualifiedName~Fi
 # 実ウィンドウと実サービスの回帰検証（GUI を利用できる環境で実行）
 dotnet run --project tests/Ferry.StartupSmoke/Ferry.StartupSmoke.csproj -c Release -- --regressions --output docs/verification/local-regressions
 
-# relay Worker（シグナリング / リレー / Bridge ページ）の型チェック + テスト
+# relay Worker（シグナリング / ペアリング / Bridge ページ）の型チェック + テスト
 cd infra/cloudflare/relay && bun run --bun tsc --noEmit && bun run test
 
 # relay Worker のテスト単体実行（ファイル指定 / テスト名フィルタ）

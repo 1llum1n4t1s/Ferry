@@ -57,20 +57,6 @@ public class FileChunkerTests
         Assert.Equal(reason, parsed.Value.Reason);
     }
 
-    // FlowAck の種別・サイズ・TransferId・件数の往復を確かめる唯一のテスト（byte 配置そのものは固定しない）
-    [Fact]
-    public void CreateFlowAckMessage_先頭バイトがFileFlowAckでTransferIdと件数が復元できること()
-    {
-        var transferId = Guid.NewGuid();
-        var msg = FileChunker.CreateFlowAckMessage(transferId, 12345);
-        Assert.Equal(TransferProtocol.FileFlowAck, msg[0]);
-        Assert.Equal(TransferProtocol.FlowAckSize, msg.Length);
-        var parsed = FileChunker.ParseFlowAck(msg);
-        Assert.NotNull(parsed);
-        Assert.Equal(transferId, parsed.Value.TransferId);
-        Assert.Equal(12345, parsed.Value.ReceivedChunkCount);
-    }
-
     // ==================== CalculateTotalChunks ====================
 
     // 受信側は TotalChunks == CalculateTotalChunks(FileSize) を検証するので、ChunkSize(64KB) と

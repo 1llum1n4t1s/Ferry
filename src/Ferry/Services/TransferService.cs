@@ -30,10 +30,6 @@ public sealed class TransferService : ITransferService, IDisposable
     /// このタイムアウトを超えたら送信を Cancelled に遷移させる (永久停止を防ぐ)。</summary>
     private const int SendApprovalTimeoutSeconds = 60;
 
-    /// <summary>v1.0.46: フロー制御で受信側 FlowAck を待つ間、進捗が一切進まない状態の最大許容ミリ秒。
-    /// これを超えたら受信側停止/切断とみなして送信を打ち切る (永久待機を防ぐ)。</summary>
-    private const int FlowAckStallTimeoutMs = 60_000;
-
     private readonly IConnectionService _connectionService;
     private readonly ISettingsService _settingsService;
 
@@ -87,9 +83,9 @@ public sealed class TransferService : ITransferService, IDisposable
 
     /// <summary>複数ペア同時接続対応 Stage 0: TransferId → 宛先/受信元 peerId(SessionId) の索引。
     /// 送信は SendFileAsync が記入、受信は HandleFileMeta が記入する（Stage 2 で配線）。
-    /// Stage 2 以降で SendFlowAckAsync / SendRejectFireAndForget / フロー制御 Route 判定が
-    /// この索引から transfer の宛先 peer を引いて返送・判定する（受信中の FlowAck が他 peer に
-    /// 漏れる blocker の根治）。OnConnectionLost(peerId) も当該 peer の transfer のみに絞り込む。
+    /// Stage 2 以降で SendRejectFireAndForget などがこの索引から transfer の宛先 peer を引いて返送する
+    /// （受信中の制御メッセージが他 peer に漏れる blocker の根治）。
+    /// OnConnectionLost(peerId) も当該 peer の transfer のみに絞り込む。
     /// 現状(Stage 0)は誰も参照しないので挙動不変。</summary>
     private readonly ConcurrentDictionary<Guid, string> _transferPeerId = new();
 
@@ -586,7 +582,8 @@ public sealed class TransferService : ITransferService, IDisposable
                 break;
 
             case TransferProtocol.FileFlowAck:
-                HandleFileFlowAck(data);
+                // 旧版（リレー経路のフロー制御）の受信側が送ってくる ACK。現行の送信側は
+                // フロー制御を持たないため無視する（不明メッセージ警告を出さないために明示的に捨てる）。
                 break;
 
             case TransferProtocol.Ping:
@@ -634,20 +631,20 @@ public sealed class TransferService : ITransferService, IDisposable
             : _connectionService.SendAsync(peerId, data, ct);
 
     /// <summary>Stage 5: 送信側 transferId から peerId を引く（既知なら 32hex、不明なら空文字）。
-    /// FileReject / FlowAck などの制御メッセージで、紐づく転送の宛先 transport を確実に選ぶための逆引き。</summary>
+    /// FileReject などの制御メッセージで、紐づく転送の宛先 transport を確実に選ぶための逆引き。</summary>
     private string ResolvePeerIdForTransfer(Guid transferId)
         => _transferPeerId.TryGetValue(transferId, out var p) ? p : string.Empty;
 
     /// <summary>
     /// チャンクを順次送信する。バックプレッシャーとして一定間隔で進捗を通知する。
-    /// 複数ペア同時接続対応 Stage 5: <paramref name="peerId"/> を受け、フロー制御 Route 判定と
+    /// 複数ペア同時接続対応 Stage 5: <paramref name="peerId"/> を受け、
     /// チャンクメッセージ送信を per-peer の API へ流す。
     /// </summary>
     private async Task SendChunksAsync(string filePath, Guid transferId, TransferItem item, string peerId, CancellationToken ct, System.Security.Cryptography.IncrementalHash? hashSink = null)
     {
         // rere レビュー #C-17: 送信側にも相関 ID Scope を張る（AsyncLocal なので await を跨いで継承される）。
         // MaxParallelSends=10 で同一ピアへ並行送信するため、transferId 無しでは
-        // フロー制御の発火ログや失敗ログがどの転送のものか判別できない。
+        // 失敗ログがどの転送のものか判別できない。
         using var _scope = Util.Logger.Scope(
             ("transferId", transferId),
             ("peer", Util.Logger.MaskDeviceId(peerId)));
@@ -659,14 +656,6 @@ public sealed class TransferService : ITransferService, IDisposable
 
         // ハッシュは読取直後に計算し、送信完了までチャンクのメモリを保持する。
         var chunkSource = FileChunker.ReadChunksForSend(filePath, hashSink);
-
-        // v1.0.46: フロー制御カウンタを初期化（レジューム時に前回値が残らないように）
-        Volatile.Write(ref item.FlowAckedChunks, 0);
-
-        // v1.0.47: フロー制御 window が「実際に発火したか」を後からログで判別するための一度きりフラグ。
-        // 発火＝受信ドレインに律速されて送信が頭打ちになった証拠。発火しないまま完走した場合は
-        // (a) ファイルが窓(32MB)未満で構造的に未行使 (b) 受信が十分速い、のどちらか。
-        var flowControlEngagedLogged = false;
 
         foreach (var (index, chunkData) in chunkSource)
         {
@@ -685,50 +674,11 @@ public sealed class TransferService : ITransferService, IDisposable
                     ct.ThrowIfCancellationRequested();
                     await Task.Delay(100, ct);
                 }
-                // 再開：状態を戻し、フロー制御 stall タイマーが誤発火しないよう以降は通常進行
+                // 再開：状態を戻し、以降は通常進行
                 if (item.State == TransferState.Paused)
                 {
                     item.State = TransferState.InProgress;
                     ProgressChanged?.Invoke(this, item);
-                }
-            }
-
-            // v1.0.46: リレー経路のバックプレッシャー。受信側が書き込み済みのチャンク (FlowAck) から
-            // FlowControlWindowChunks を超えて先行しないよう待機する。リレー (WebSocket) は ClientWebSocket.SendAsync が
-            // ローカル送信バッファ受理で即返り end-to-end の流量制御が効かないため、これが無いと送信側が受信ドレイン
-            // 速度を超えて Cloudflare 中継バッファへ流し込み、~55秒で接続が切断される。TCP/UDP 経路では各 transport の
-            // 自然なバックプレッシャー (WriteAsync の await / UDP 内部ウィンドウ) が先に効くためこの待機はほぼ発生しない。
-            // rere #D-003: window 待機はリレー経路のみ。TCP/UDP は transport 自身のバックプレッシャーが
-            // 効くため、高 RTT 回線で FlowAck の往復遅延が 32MB 窓を不要に律速するのを避ける。
-            // 受信側の FlowAck 送信は経路非依存で常時行われる (送信側だけのガードなら両側判定の
-            // 食い違いによる stall が構造的に起きない) ので、ここでの判定だけで安全に無効化できる。
-            // PR#5 Codex 指摘: Route が確定できていない (Unknown) 場合は安全側に倒してフロー制御を有効にする
-            // (実際はリレーなのに Unknown のままだと ~55秒切断が再発するため)
-            // Stage 5: peerId が指定されていれば per-peer の Route を引く（Stage 4 で並列接続が解禁された後の
-            // 正しい判定）。空文字なら単数 Route（旧経路）にフォールバック。
-            var routeForFlow = string.IsNullOrEmpty(peerId)
-                ? _connectionService.Route
-                : _connectionService.RouteOf(peerId);
-            if (routeForFlow is not (ConnectionRoute.Direct or ConnectionRoute.StunAssisted))
-            {
-                var flowWaitStart = Environment.TickCount64;
-                // v1.0.47: 発火を一度だけ Info ログに残す。これが出ていれば「送信が受信ドレインに律速された＝
-                // フロー制御が機能した＝Cloudflare 中継バッファは窓 (32MB) で頭打ち」と確定できる。
-                if (!flowControlEngagedLogged
-                    && index - Volatile.Read(ref item.FlowAckedChunks) >= TransferProtocol.FlowControlWindowChunks)
-                {
-                    flowControlEngagedLogged = true;
-                    Util.Logger.Log(
-                        $"フロー制御 window 発火（受信ドレイン律速に移行）: transferId={transferId} index={index} " +
-                        $"acked={Volatile.Read(ref item.FlowAckedChunks)} window={TransferProtocol.FlowControlWindowChunks}",
-                        Util.LogLevel.Info);
-                }
-                while (index - Volatile.Read(ref item.FlowAckedChunks) >= TransferProtocol.FlowControlWindowChunks)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (Environment.TickCount64 - flowWaitStart > FlowAckStallTimeoutMs)
-                        throw new TimeoutException("受信側からの進捗確認が途絶えました（フロー制御タイムアウト）");
-                    await Task.Delay(10, ct);
                 }
             }
 
@@ -806,24 +756,6 @@ public sealed class TransferService : ITransferService, IDisposable
             try { await SendToPeerAsync(peerId, message); }
             catch (Exception ex) { Util.Logger.Log($"{label} 送信エラー: {ex.Message}", Util.LogLevel.Warning); }
         });
-    }
-
-    /// <summary>
-    /// v1.0.46: 受信側 → 送信側のフロー制御 ACK (FileFlowAck) を送る。受信スレッドから fire-and-forget で
-    /// 呼ばれるため、例外は内部で握り潰してタスクが faulted にならないようにする (UnobservedTaskException 防止)。
-    /// Stage 5: transferId 紐付けの peerId に per-peer 送信。
-    /// </summary>
-    private async Task SendFlowAckAsync(Guid transferId, int receivedChunkCount, string peerId)
-    {
-        try
-        {
-            var msg = FileChunker.CreateFlowAckMessage(transferId, receivedChunkCount);
-            await SendToPeerAsync(peerId, msg);
-        }
-        catch (Exception ex)
-        {
-            Util.Logger.Log($"FlowAck 送信失敗（無視）: {ex.Message}", Util.LogLevel.Debug);
-        }
     }
 
     private void HandleFileMeta(byte[] data, string peerIdFromTransport = "")
@@ -1067,11 +999,10 @@ public sealed class TransferService : ITransferService, IDisposable
 
         try
         {
-            // マルチストリーム PoC: N 本受信での並行 Write 競合を防ぐため、check-and-set（重複判定→Seek→
+            // 並行 Write 競合を防ぐため、check-and-set（重複判定→Seek→
             // Write→ビットマップ→カウンタ）を per-state lock で原子化する。スナップショットを取ってロック外で
-            // 帯域制限/FlowAck/進捗を扱い、throttle 中に他 stream の書き込みを止めない。
+            // 帯域制限/進捗を扱い、throttle 中に他の書き込みを止めない。
             var wrote = false;
-            var receivedSnapshot = 0;
             long writtenSnapshot;
             lock (state.WriteLock)
             {
@@ -1080,7 +1011,7 @@ public sealed class TransferService : ITransferService, IDisposable
                 {
                     // 既に目的のオフセットにいるなら Seek しない。FileStream の書き込みバッファ
                     // (1MB で open) は Seek のたびに強制 flush されるため、毎チャンク Seek すると
-                    // バッファが機能せず 64KB ごとの write syscall になる。順序到着（TCP / リレー）は
+                    // バッファが機能せず 64KB ごとの write syscall になる。順序到着（TCP）は
                     // Position == offset が常に成り立つので、書き込み syscall が 1/16 に減る。
                     // 順不同到着（UDP）では従来どおり Seek する。
                     if (state.FileStream!.Position != offset)
@@ -1091,25 +1022,15 @@ public sealed class TransferService : ITransferService, IDisposable
                     state.WrittenBytes += chunkLength;
                     wrote = true;
                 }
-                receivedSnapshot = state.ReceivedChunks;
                 writtenSnapshot = state.WrittenBytes;
             }
 
             if (wrote)
             {
                 // ダウンロード帯域制限。重複でないチャンクだけカウントする。同期 Wait で受信ループを
-                // 直接減速させ、TCP/WebSocket のバックプレッシャーを上流 (送信側) へ伝える。
+                // 直接減速させ、TCP のバックプレッシャーを上流 (送信側) へ伝える。
                 // 0 (無制限) なら即 return。ロック外で待つことで他 stream の書き込みをブロックしない。
                 _downloadBucket.Wait(chunkLength);
-
-                // v1.0.46: 一定チャンクごとに送信側へ「書き込み済みチャンク数」を FlowAck で返す。
-                // 送信側はこれを credit にウィンドウ制御し、リレー中継バッファの溢れ (~55秒切断) を防ぐ。
-                // 末尾の端数チャンク (TotalChunks が間隔の倍数でない場合) でも確実に最終 ACK が届くよう、
-                // 全チャンク書き込み完了時にも送る (送信側ウィンドウ待機の取りこぼし防止の安全網)。
-                // FlowAck は累積カウントなので、スナップショットが多少ずれても次の ACK で回復する。
-                if (receivedSnapshot % TransferProtocol.FlowAckIntervalChunks == 0
-                    || receivedSnapshot == state.TotalChunks)
-                    _ = SendFlowAckAsync(transferId, receivedSnapshot, state.Item.PeerId ?? string.Empty);
             }
 
             state.Item.TransferredBytes = writtenSnapshot;
@@ -1155,8 +1076,8 @@ public sealed class TransferService : ITransferService, IDisposable
             return;
 
         // rere #C2-001: SHA-256 の全ファイル再読み込み(大容量で数秒〜十数秒)を受信ループスレッド上で
-        // 同期実行すると、その間 他の並列転送のチャンク/ACK/FlowAck 処理まで止まる(UDP は ACK 停止で
-        // 再送誤発火、リレーは 32MB 窓 stall で切断リスク)。重い検証・ACK・イベント発火を別タスクへ逃がし、
+        // 同期実行すると、その間 他の並列転送のチャンク/ACK 処理まで止まる(UDP は ACK 停止で
+        // 再送誤発火)。重い検証・ACK・イベント発火を別タスクへ逃がし、
         // 受信ループは即座に次メッセージへ戻す。
         // rere #C2-001 review (race verify): FileStream の所有権を Interlocked.Exchange で原子的に取得し、
         // 取った側だけが flush/dispose する。CancelTransfer→CleanupReceiveState(UI スレッド) が同一
@@ -1519,32 +1440,6 @@ public sealed class TransferService : ITransferService, IDisposable
         if (_pendingSendApprovals.TryRemove(transferId.Value, out var tcs))
             tcs.TrySetResult(true);
     }
-
-    /// <summary>
-    /// v1.0.46: 受信側から届いたフロー制御 ACK (FileFlowAck) を処理する。送信側で呼ばれる。
-    /// 受信側が書き込み済みのチャンク数を反映し、SendChunksAsync のウィンドウ待機を進める。
-    /// 順不同 ACK の巻き戻しを防ぐため単調増加のみ採用する。
-    /// </summary>
-    private void HandleFileFlowAck(byte[] data)
-    {
-        var parsed = FileChunker.ParseFlowAck(data);
-        if (parsed == null) return;
-        var (transferId, ackedChunks) = parsed.Value;
-        var found = _activeTransfers.TryGetValue(transferId, out var item);
-        // v1.0.47: ack 到達と item 解決を可視化（found=false が続くなら配線/transferId 不一致を疑う）
-        // opop P-1: FlowAck ごと (4MB ごと) に呼ばれるため、Release (Info 以上) では補間文字列の構築自体を省く
-        if (Util.Logger.IsEnabled(Util.LogLevel.Debug))
-            Util.Logger.Log($"FlowAck 受信: transferId={transferId} acked={ackedChunks} found={found}", Util.LogLevel.Debug);
-        if (found && item != null)
-        {
-            if (IsValidFlowAckCount(ackedChunks, item.TotalChunks)
-                && ackedChunks > Volatile.Read(ref item.FlowAckedChunks))
-                Volatile.Write(ref item.FlowAckedChunks, ackedChunks);
-        }
-    }
-
-    internal static bool IsValidFlowAckCount(int ackedChunks, int totalChunks)
-        => ackedChunks >= 0 && ackedChunks <= totalChunks;
 
     internal static bool IsValidExpectedSha256(string? value)
     {
@@ -1999,11 +1894,11 @@ public sealed class TransferService : ITransferService, IDisposable
         public bool[]? ReceivedChunkSet { get; set; }
         /// <summary>実書き込みバイト数（Seek 書き込みのため Position と別管理）。</summary>
         public long WrittenBytes { get; set; }
-        /// <summary>マルチストリーム転送 PoC: 受信側の per-state 排他ロック。Relay 経路を N 本の WS に分散すると
-        /// 複数受信ループが同一 ReceiveState の FileStream(Seek+Write) / ReceivedChunkSet / カウンタを同時更新
-        /// しうる（従来は受信 1 本＝直列前提）。check-and-set（重複判定→Seek→Write→ビットマップ→カウンタ）を
-        /// このロックで critical section 化し、二重書き込み/カウンタ過大計上による早期完了誤判定を防ぐ。
-        /// 単一ストリーム経路では競合しないので実質 no-op（軽量 uncontended lock）。</summary>
+        /// <summary>受信側の per-state 排他ロック。複数の受信ループが同一 ReceiveState の
+        /// FileStream(Seek+Write) / ReceivedChunkSet / カウンタを同時更新しうる場合に備え、
+        /// check-and-set（重複判定→Seek→Write→ビットマップ→カウンタ）をこのロックで critical section 化し、
+        /// 二重書き込み/カウンタ過大計上による早期完了誤判定を防ぐ。
+        /// 競合しない経路では実質 no-op（軽量 uncontended lock）。</summary>
         public readonly Lock WriteLock = new();
         /// <summary>承認前に到着したチャンクのバッファ。</summary>
         public List<byte[]>? BufferedChunks { get; set; }

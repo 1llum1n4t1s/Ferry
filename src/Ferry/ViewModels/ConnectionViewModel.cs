@@ -446,7 +446,7 @@ public sealed partial class ConnectionViewModel : ViewModelBase, IDisposable
                     {
                         // v1.0.38 review fix v13: offline になったら古い Route バッジを消す。
                         // バッジ可視性は PairedPeer.IsConnected (Route != Unknown) で駆動されているため、
-                        // 旧 LAN/P2P/relay バッジが offline 後も残り続けて誤誘導するのを防ぐ
+                        // 旧 LAN/P2P バッジが offline 後も残り続けて誤誘導するのを防ぐ
                         peer.Route = ConnectionRoute.Unknown;
                     }
                 });
@@ -817,8 +817,7 @@ public sealed partial class ConnectionViewModel : ViewModelBase, IDisposable
     {
         ConnectionRoute.Direct => 0,
         ConnectionRoute.StunAssisted => 1,
-        ConnectionRoute.Relay => 2,
-        _ => 3,
+        _ => 2,
     };
 
     /// <summary>ピン留めの切替。peers.json に永続化し、IsPinned 変更通知で宛先リストを再構築する。</summary>
@@ -881,7 +880,7 @@ public sealed partial class ConnectionViewModel : ViewModelBase, IDisposable
     /// </summary>
     public void StartPresenceMonitoring()
     {
-        // rere #D-004: relay の URL は AppConstants 固定（常に非空なので空ガードは不要）。
+        // rere #D-004: Worker の URL は AppConstants 固定（常に非空なので空ガードは不要）。
         _presenceCts?.Cancel();
         _presenceCts?.Dispose();
         _presenceCts = new CancellationTokenSource();
@@ -992,7 +991,7 @@ public sealed partial class ConnectionViewModel : ViewModelBase, IDisposable
                                 peer.IsOnline = isOnline;
                                 // v1.0.38 review fix v13: offline 遷移時に古い Route バッジを消す
                                 // (バッジ可視性は IsConnected = Route != Unknown で駆動されるため、
-                                // 古い LAN/P2P/relay バッジが offline 後も残り続けて誤誘導するのを防ぐ)
+                                // 古い LAN/P2P バッジが offline 後も残り続けて誤誘導するのを防ぐ)
                                 if (!isOnline)
                                     peer.Route = ConnectionRoute.Unknown;
                             }
@@ -1150,7 +1149,7 @@ public sealed partial class ConnectionViewModel : ViewModelBase, IDisposable
             // v1.0.47 修正版: probe Unknown の保護対象を「いま実際に接続中のピア」だけに絞る。
             // 転送中のメイン接続と probe が競合して Unknown を返すケースを守る必要があるが、それ以外で
             // probe が Unknown を返したのは経路が本当に取れていない状態（LAN 切替・相手 NIC ダウン等）
-            // なので、stale な LAN/P2P/relay バッジを残すと誤誘導になる。online edge / 手動 refresh 由来の
+            // なので、stale な LAN/P2P バッジを残すと誤誘導になる。online edge / 手動 refresh 由来の
             // 通常 probe では Unknown を素直に書き戻す。offline 化は !isOnline 分岐で別途処理される。
             Dispatcher.UIThread.Post(() =>
             {

@@ -88,7 +88,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">TCP प्रत्यक्षसंयोजनं प्रयत्यते…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">STUN सेवकं पृच्छति…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP छिद्रभेदनम्…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">रिले द्वारा संयोजयति…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">वातायनं दर्शयतु</x:String>
@@ -174,8 +173,6 @@
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">साक्षात् LAN सम्बन्धः (TCP) — शीघ्रतमः, अधिकतमा गतिः</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">साक्षात् P2P सम्बन्धः (UDP hole punching + STUN) — अन्तर्जालमार्गेण</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">सेवकद्वारा प्रेषितम् (TURN/WebSocket) — अग्निप्राकारम् अतिक्रामति</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">परीक्ष्यते</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">सम्बन्धमार्गः परीक्ष्यते…</x:String>
   <x:String x:Key="Text.SaveBar.Open" xml:space="preserve">सङ्ग्रहकोशं उद्घाटयतु</x:String>

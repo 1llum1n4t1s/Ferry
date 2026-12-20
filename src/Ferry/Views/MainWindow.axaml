@@ -160,12 +160,11 @@
                                             <!-- 2 段目: 接続経路バッジ + 接続状態テキスト (バッジの右側)。
                                                  バッジは常時表示し、Route 未確定時は pending クラスで
                                                  「状態取得中」を dimmed 表示する（空欄を避ける）。
-                                                 Classes.lan/p2p/relay/pending の bool バインドで色を切替 -->
+                                                 Classes.lan/p2p/pending の bool バインドで色を切替 -->
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <Border Classes="route-badge"
                                                         Classes.lan="{Binding IsLanRoute}"
                                                         Classes.p2p="{Binding IsP2pRoute}"
-                                                        Classes.relay="{Binding IsRelayRoute}"
                                                         Classes.pending="{Binding IsRouteUnknown}"
                                                         ToolTip.Tip="{Binding RouteBadgeTooltip}"
                                                         VerticalAlignment="Center">

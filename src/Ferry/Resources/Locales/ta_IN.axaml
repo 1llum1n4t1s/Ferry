@@ -88,7 +88,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">TCP நேரடி இணைப்பு முயற்சி…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">STUN சர்வரை வினவுகிறது…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP ஹோல் பஞ்சிங்…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">ரிலே வழியாக இணைக்கிறது…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">சாளரத்தைக் காட்டு</x:String>
@@ -174,8 +173,6 @@
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">நேரடி LAN இணைப்பு (TCP) — வேகமானது, அதிக அலைவரிசை</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">நேரடி P2P இணைப்பு (UDP hole punching + STUN) — இணையம் வழியாக</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">சேவையகம் வழியாக ரிலே (TURN/WebSocket) — ஃபயர்வால்களைக் கடக்கும்</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">சரிபார்க்கிறது</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">இணைப்புப் பாதை சரிபார்க்கப்படுகிறது…</x:String>
   <x:String x:Key="Text.SaveBar.Open" xml:space="preserve">சேமிப்புக் கோப்புறையைத் திற</x:String>

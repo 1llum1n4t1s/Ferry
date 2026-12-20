@@ -11,7 +11,6 @@
 | ペアリング session / nonce | D1 | 1 時間で失効。読み時検証と日次 scheduled cleanup で除去 |
 | signaling / probe | PairDO | 成功時の即時削除または 1 時間 alarm |
 | presence / inbox | DeviceDO | presence は時刻の老化で offline 判定。未読キューは上限と TTL を持つ |
-| relay quota | RelayQuotaDO | 入室前予約を settle または期限切れで確定。異常終了は予約全量を使用済みにする |
 | 転送ファイル | 受信 PC | Cloudflare に保管しない。失敗した部分ファイルはクライアントが削除 |
 | 配布物 | R2 `ferry-updates` | manifest 参照中と直近 2 version を保持 |
 
@@ -21,4 +20,4 @@
 
 物理停止・drain を証明した移行と、承認済み snapshot をカットオフ正本とする論理フェンス移行を区別する。後者は KV writer のない D1 認証コードと新 `SESSION_HMAC_SECRET` を同じ Worker version に upload し、その version の配信 100% と旧 HMAC 拒否・新 HMAC 受理を確認した後、snapshot の全件比較と明示 ready を行う。
 
-旧 isolate の物理 drain や KV 収束、既存 WebSocket・認可済み in-flight・発行済み nonce・optional relay の失効は主張しない。遅延した旧 writer の KV 更新は新 D1 に取り込まず、遅延発行された旧 HMAC token も新 version で拒否する。旧 KV は保持し、旧 writer / 旧 HMAC へ rollback しない。operator の取得元・承認・実 version / deployment・probe 証跡を保存する。実行手順は [relay README](../../infra/cloudflare/relay/README.md#論理フェンスでの切替) を参照する。
+旧 isolate の物理 drain や KV 収束、既存 WebSocket・認可済み in-flight・発行済み nonce の失効は主張しない。遅延した旧 writer の KV 更新は新 D1 に取り込まず、遅延発行された旧 HMAC token も新 version で拒否する。旧 KV は保持し、旧 writer / 旧 HMAC へ rollback しない。operator の取得元・承認・実 version / deployment・probe 証跡を保存する。実行手順は [relay README](../../infra/cloudflare/relay/README.md#論理フェンスでの切替) を参照する。

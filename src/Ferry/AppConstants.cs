@@ -5,14 +5,11 @@ namespace Ferry;
 /// （改ざん面削減。App.axaml.cs の UpdateBaseUrl と同方針）。接続先の
 /// プロジェクト移行時はここを 1 箇所書き換えて再リリースする。
 ///
-/// rere #D-004: 各 URL を const に一本化して RelayUrl と対称化（settings.json 改竄で
+/// rere #D-004: 各 URL を const に一本化（settings.json 改竄で
 /// 接続先を攻撃者サーバへ向けられないようにする）。CF 単独完結 Step 6 で Firebase 系定数は撤去済み。
 /// </summary>
 public static class AppConstants
 {
-    /// <summary>WebSocket リレーサーバーの URL（NAT 越え用、Cloudflare Workers + Durable Objects 経由）。</summary>
-    public const string RelayUrl = "wss://watashiba.kagayoi.com/ferry-relay";
-
     // === 認証トークン発行エンドポイント（relay Worker の自前 HMAC bearer） ===
     /// <summary>Workers の PC 用トークン発行エンドポイント（CfTokenProvider が cfToken を取得）。</summary>
     public const string WorkersAuthTokenUrl = "https://watashiba.kagayoi.com/auth/token";

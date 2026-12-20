@@ -25,7 +25,7 @@ Ferry の作業規約。設計の正本は [DESIGN.md](DESIGN.md)、実装詳細
 ## 固定の境界
 
 - Native AOT のため JSON モデル追加時は対応する `JsonSerializerContext` を更新する。
-- Firebase と旧 VPS の ferry-relay / coturn、削除済みの旧ドメイン `nephilim.jp` を実行・配信経路に戻さない。配信は `ferry.kagayoi.com`、リレーは `watashiba.kagayoi.com`。
+- Firebase と旧 VPS の ferry-relay / coturn、削除済みの旧ドメイン `nephilim.jp` を実行・配信経路に戻さない。配信は `ferry.kagayoi.com`、relay Worker（シグナリング・ペアリング）は `watashiba.kagayoi.com`。リレー経由の転送（`/ferry-relay`・RelayDO・quota）は撤去済みで復活させない。
 
 ## 言語
 

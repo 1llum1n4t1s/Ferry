@@ -8,10 +8,10 @@
 
 ### 全体構造
 
-Ferry は QR コードでペアリングし、TCP 直接接続（LAN）/ UDP ホールパンチ（NAT 越え P2P）/ WebSocket リレー（最終手段）で PC 間ファイルを P2P 転送するデスクトップアプリ。ファイル転送に特化しており、チャット機能は含まない。
+Ferry は QR コードでペアリングし、TCP 直接接続（LAN）/ UDP ホールパンチ（NAT 越え P2P）の 2 段で PC 間ファイルを P2P 転送するデスクトップアプリ。両方失敗したら接続失敗で、サーバーを経由した中継転送（リレー）はない（2026-12-20 に撤去。両側が symmetric NAT / CGNAT の環境では転送できない）。ファイル転送に特化しており、チャット機能は含まない。
 
 - **`src/Ferry/`** — .NET 11 Avalonia UI デスクトップアプリ（Native AOT、クロスプラットフォーム: win-x64 / win-arm64 / osx-arm64 / linux-x64 / linux-arm64）
-- **`infra/cloudflare/relay/`** — バックエンド一式 (TypeScript)。Cloudflare Workers + Durable Objects + D1 で **シグナリング（PairDO）/ プレゼンス + inbox（DeviceDO）/ ペア台帳（D1）/ WebSocket リレー（RelayDO）/ リレー quota 予約（RelayQuotaDO）/ QR ペアリング用 Bridge ページ（`public/` を Static Assets 配信）** を 1 Worker に集約。リレー endpoint は `wss://watashiba.kagayoi.com/ferry-relay`。テストは vitest（`bun run --bun test`）。**`infra/cloudflare/relay/**` を main に push すると `deploy-relay.yml` が `wrangler deploy` で自動配信**（手動 `wrangler deploy` も可）。死活監視は `relay-healthcheck.yml`（15 分ごとの cron）。⚠️ 旧来は手動デプロイのみでリリースに紐づかず、本番が古いまま残り `/auth/token` が 426 を返す事故（2026-06-23）が起きたため CI 化した
+- **`infra/cloudflare/relay/`** — バックエンド一式 (TypeScript)。Cloudflare Workers + Durable Objects + D1 で **シグナリング（PairDO）/ プレゼンス + inbox（DeviceDO）/ ペア台帳（D1）/ QR ペアリング用 Bridge ページ（`public/` を Static Assets 配信）** を 1 Worker に集約（ファイル本体は中継しない。旧 WebSocket リレー `/ferry-relay`・RelayDO・RelayQuotaDO は撤去済み）。テストは vitest（`bun run --bun test`）。**`infra/cloudflare/relay/**` を main に push すると `deploy-relay.yml` が `wrangler deploy` で自動配信**（手動 `wrangler deploy` も可）。死活監視は `relay-healthcheck.yml`（15 分ごとの cron）。⚠️ 旧来は手動デプロイのみでリリースに紐づかず、本番が古いまま残り `/auth/token` が 426 を返す事故（2026-06-23）が起きたため CI 化した
 - **製品ページ** — 編集元は `../vps-web/tools/lp/templates/`、配信 HTML は `../vps-web/lp/ferry/`。`../vps-web/deploy/deploy-lp.ps1` で VPS の `/srv/www/lp/ferry/` へ配信する。Cloudflare 中継設定は `../vps-web/deploy/lp-gateways/ferry/`。QR ペアリング用 Bridge とは別物で、公開 URL と既存 R2・ライセンス経路を維持する。
 - **`tests/Ferry.Tests/`** — xUnit v3 + NSubstitute によるユニットテスト
 
@@ -25,31 +25,31 @@ UI は Avalonia UI ネイティブ（AXAML）。手動 DI（`App.axaml.cs` で�
 Views/                  → Avalonia AXAML + コードビハインド（MainWindow, TransferView, SettingsView）
 ViewModels/             → CommunityToolkit.Mvvm の ObservableObject / ObservableProperty
 Services/               → インターフェース (I*Service) + 実装 + Stub（テスト・開発用）
-Infrastructure/         → CloudflareSignaling（+ CfTokenProvider 認証）, TcpDirectTransport, UdpHolePunchTransport, WebSocketRelayTransport, StunClient, FileChunker
+Infrastructure/         → CloudflareSignaling（+ CfTokenProvider 認証）, TcpDirectTransport, UdpHolePunchTransport, StunClient, FileChunker
 ```
 
 主要サービスインターフェース:
-- `IConnectionService` — ペアリング（QR）とオンデマンド接続（TCP / UDP / リレー）を管理
+- `IConnectionService` — ペアリング（QR）とオンデマンド接続（TCP / UDP）を管理
 - `ITransferService` — ファイルチャンク転送（SHA-256 検証・レジューム対応）
 - `IPeerRegistryService` — ペア情報の永続化（`%APPDATA%\Ferry\peers.json`）
 - `ISettingsService` — アプリ設定（`%APPDATA%\Ferry\settings.json`）
 
-### 接続フロー（3 階層フォールバック）
+### 接続フロー（TCP → UDP の 2 段）
 
 イベント駆動で固定タイムアウトに依存しない設計。**STUN は遅延実行**で、LAN で TCP 直結できるケースに STUN レイテンシを乗せない（offer-v1 は STUN 情報なしで即送る）:
 
 1. **Offer 側**: TCP リスナー起動（**IPv6 デュアルスタック**、`IPv6Any + DualMode` の 1 ポートで v4/v6 両受け。v6 スタック無しは v4 にフォールバック）→ **offer-v1 送信（STUN 情報なし）** → TCP accept と Answer ポーリングを `WhenAny` で同時待機
 2. **Answer 側**: offer 受信 → TCP 接続試行 → 結果を answer に `route` フィールドで通知
-   - offer の `Ips` は **IPv4 + IPv6（GUA/ULA、リンクローカル等は除外・最大 3 個）を「v4[0], v6[0], v4[1], …」インターリーブ**で並び、Answer は各 IP 3s / 全体 5s 予算で**順次**試行（`TcpDirectTransport.GetLocalIpAddresses` / `IsAdvertisableIpv6`）。LAN の v4 即成功は従来最速のまま、**IPv4 が CGNAT でも end-to-end IPv6 なら UDP/リレーへ行かず TCP 直結**できる（相手側ルータの IPv6 SPI ファイアウォールが inbound を落とす環境では不成立→従来どおり UDP へ）。並列レースにしないのは「Answer が捨てた側の接続を Offer が accept する」不整合を避けるため。旧バージョン Answer は v4 ソケット固定で v6 エントリに即例外→次の IP へ進むだけで無害（プロトコル互換、`ConnectionInfo` 変更なし）。TCP/UDP とも `PeerEndpointPolicy` を通し、private IPv4・通常の IPv4 link-local・IPv6 GUA/ULA は維持しつつ、loopback・未指定・multicast・scope の無い IPv6 link-local・既知 metadata endpoint を接続前に拒否する
+   - offer の `Ips` は **IPv4 + IPv6（GUA/ULA、リンクローカル等は除外・最大 3 個）を「v4[0], v6[0], v4[1], …」インターリーブ**で並び、Answer は各 IP 3s / 全体 5s 予算で**順次**試行（`TcpDirectTransport.GetLocalIpAddresses` / `IsAdvertisableIpv6`）。LAN の v4 即成功は従来最速のまま、**IPv4 が CGNAT でも end-to-end IPv6 なら UDP へ行かず TCP 直結**できる（相手側ルータの IPv6 SPI ファイアウォールが inbound を落とす環境では不成立→従来どおり UDP へ）。並列レースにしないのは「Answer が捨てた側の接続を Offer が accept する」不整合を避けるため。旧バージョン Answer は v4 ソケット固定で v6 エントリに即例外→次の IP へ進むだけで無害（プロトコル互換、`ConnectionInfo` 変更なし）。TCP/UDP とも `PeerEndpointPolicy` を通し、private IPv4・通常の IPv4 link-local・IPv6 GUA/ULA は維持しつつ、loopback・未指定・multicast・scope の無い IPv6 link-local・既知 metadata endpoint を接続前に拒否する
    - TCP 成功 → `route = "direct"` → 両側 TCP で接続完了
-   - TCP 失敗 → `route = "needRelay"` → 双方が次ステップ（UDP）へ
+   - TCP 失敗 → `route = "tcpFailed"` → 双方が次ステップ（UDP）へ（受信側は `direct` との一致だけを見て、それ以外は旧版が送る `needRelay` を含め TCP 失敗として扱う）
 3. **TCP 失敗時（UDP ホールパンチ）**: ここが非対称で**順序が肝**。外部エンドポイントの交換は更に非対称で、**Offer 側の endpoint は offer-v2 ペイロード（`ConnectionInfo.ExternalIp/ExternalPort`）で運ばれ、Answer 側の endpoint だけが `/sig/{pairId}/endpoint`（PairDO キー `endpoint:{answererDeviceId}`）経由**で渡る（rere #D-003 で per-sender 化。書き手は自分の deviceId キー、読み手はペア相手の deviceId キー）。
-   - **Offer 側**: answer(needRelay) 受信 → STUN クエリ → **ExternalIp を載せた offer-v2 を自分の offer キー（PairDO `offer:{_deviceId}`）に上書き再送**（`SendSdpOfferAsync(pairId, _deviceId, …)`）→ Answer の外部エンドポイント（`endpoint:{peerId}`）を最大 10 秒待つ（`WaitForEndpointAsync(pairId, peerId)`）→ 取得後ホールパンチ
+   - **Offer 側**: answer(tcpFailed) 受信 → STUN クエリ → **ExternalIp を載せた offer-v2 を自分の offer キー（PairDO `offer:{_deviceId}`）に上書き再送**（`SendSdpOfferAsync(pairId, _deviceId, …)`）→ Answer の外部エンドポイント（`endpoint:{peerId}`）を最大 10 秒待つ（`WaitForEndpointAsync(pairId, peerId)`）→ 取得後ホールパンチ
    - **Answer 側**: 最初に読んだ offer-v1 には ExternalIp が無い。**`WaitForOfferExternalIpAsync` で offer-v2（ExternalIp 付き）を最大 8 秒ポーリングして読み直してから**（`TryReadOfferOnceAsync(pairId, peerId)`）STUN → 自分の外部エンドポイントを publish（`SendEndpointAsync(pairId, _deviceId, …)`）→ ホールパンチ。MITM 防御（`offer.From == ペア相手` ＋ per-sender キー一致）は再読み分にも適用
-   - ⚠️ **Answer 側は「最初に読んだ offer の ExternalIp 有無」でゲートせず、offer-v2 を待って読み直してからホールパンチする**。offer-v1 は常に ExternalIp が空なので、ゲートすると UDP を一切起動せず自分の endpoint も publish しない → Offer 側が endpoint 待ちでタイムアウト → **cross-NAT（別回線・別 NAT）で必ずリレーへ落ちる構造バグ**になる（実際に過去発生・修正済み）
-4. **UDP 失敗時**: WebSocket リレーにフォールバック（`wss://watashiba.kagayoi.com/ferry-relay`、Cloudflare Workers + Durable Objects、Hibernation 対応）
+   - ⚠️ **Answer 側は「最初に読んだ offer の ExternalIp 有無」でゲートせず、offer-v2 を待って読み直してからホールパンチする**。offer-v1 は常に ExternalIp が空なので、ゲートすると UDP を一切起動せず自分の endpoint も publish しない → Offer 側が endpoint 待ちでタイムアウト → **cross-NAT（別回線・別 NAT）で必ず接続失敗になる構造バグ**になる（実際に過去発生・修正済み。当時はリレーへ落ちていた）
+4. **UDP 失敗時**: 接続失敗として扱う。サーバー経由の中継経路は持たない（旧 WebSocket リレーは 2026-12-20 に撤去。TURN・R2 ペイロード保管・BYO relay も無い）。撤去の理由は、Cloudflare 枠の消費と運用負荷を避けるため
 
-> UDP ホールパンチの成功は **NAT タイプ依存**。修正後も両側が CGNAT / symmetric NAT（日本の IPoE 等で多い）だとホールパンチが抜けずリレーに落ちる。「UDP 修正＝必ず P2P」ではない点に注意。IPoE 環境の救済としては上記 **IPv6 TCP 直結**が先に効く（NAT 越え不要、相手側 FW の inbound 許可のみが条件）。
+> UDP ホールパンチの成功は **NAT タイプ依存**。両側が CGNAT / symmetric NAT（日本の IPoE 等で多い）だとホールパンチが抜けず、**転送できない**（リレーへのフォールバックはない）。「UDP 修正＝必ず P2P」ではない点に注意。IPoE 環境の救済としては上記 **IPv6 TCP 直結**が先に効く（NAT 越え不要、相手側 FW の inbound 許可のみが条件）。
 
 STUN は **Cloudflare 公開 STUN (`stun.cloudflare.com:3478`) を主、Google STUN (`stun.l.google.com:19302`) を従** の 2 サーバーフォールバック。IPv4 明示指定（`AddressFamily.InterNetwork`）。旧 VPS 自前 coturn (`1llum1n4t1.net:3478`) は Cloudflare 移行に伴い 2026-05 に撤去済み。
 
@@ -65,7 +65,7 @@ STUN は **Cloudflare 公開 STUN (`stun.cloudflare.com:3478`) を主、Google S
 - **answer / endpoint / probe-answer の待機は従来どおり能動ポーリング**（送信側が数秒〜20s で有界に待つ経路。knock 不要）
 - 旧 `WaitForOfferAsync`（400ms 常時ポーラ）は撤去済み。回帰テストは `ConnectionServiceKnockTests`（ノックで即再読み / ノック無しで安全網間隔まで沈黙 / **アイドル中は probe を読み直さない** / **ノックで probe も読み直す**）と relay 側 `tests/knock.test.ts`
 
-> **⚠️ この安全網ポーリング自体が次のボトルネックだった（2026-07 の Durable Objects 使用量調査）**。ノック化で 400ms ポーリングは消えたが、残った安全網が **1 周あたり `probe-offers` + `offer` の 2 リクエスト**を PairDO へ投げており、15s 間隔 × 2 req × ペア数で **PairDO が DO リクエストの 89%（87.8 万 req/月）** を占め、Workers Paid の含有枠 100 万を 138% まで超過させていた（`ferry-relay_PairDO` 87.8 万 / `ferry-relay_DeviceDO` 11.2 万 / `RelayDO` 0）。対策は上記の 2 点＝**安全網 15s→120s**（1/8）と **probe のノック駆動化**（1/2）で、合わせて **PairDO を約 5.5 万 req/月（-94%）** に落とす。どちらもノックが主経路である前提に乗っているだけなので、通常の着信検知レイテンシは変わらない。使用量は Cloudflare のカスタムダッシュボード「Kagayoi 有料枠の余裕（Workers Paid）」（30 日表示）で監視する。
+> **⚠️ この安全網ポーリング自体が次のボトルネックだった（2026-07 の Durable Objects 使用量調査）**。ノック化で 400ms ポーリングは消えたが、残った安全網が **1 周あたり `probe-offers` + `offer` の 2 リクエスト**を PairDO へ投げており、15s 間隔 × 2 req × ペア数で **PairDO が DO リクエストの 89%（87.8 万 req/月）** を占め、Workers Paid の含有枠 100 万を 138% まで超過させていた（`ferry-relay_PairDO` 87.8 万 / `ferry-relay_DeviceDO` 11.2 万）。対策は上記の 2 点＝**安全網 15s→120s**（1/8）と **probe のノック駆動化**（1/2）で、合わせて **PairDO を約 5.5 万 req/月（-94%）** に落とす。どちらもノックが主経路である前提に乗っているだけなので、通常の着信検知レイテンシは変わらない。使用量は Cloudflare のカスタムダッシュボード「Kagayoi 有料枠の余裕（Workers Paid）」（30 日表示）で監視する。
 
 ### ペアリングフロー
 
@@ -88,7 +88,7 @@ KV writer のない D1 認証コードと新 `SESSION_HMAC_SECRET` の同時 upl
 `wrangler deploy --secrets-file` 又は `wrangler versions upload --secrets-file` + 100% deploy を使う
 （[公式 secrets 手順](https://developers.cloudflare.com/workers/configuration/secrets/)）。
 物理 drain を証明する仕組みではなく、遅延旧 KV 更新と旧 HMAC token を新正本・認可から隔離する。
-既存 WebSocket・認可済み in-flight・発行済み nonce・optional relay の失効は保証せず、snapshot 後の KV 値を自動 import しない。
+既存 WebSocket・認可済み in-flight・発行済み nonce の失効は保証せず、snapshot 後の KV 値を自動 import しない。
 入力と非秘密証跡の schema は [relay README](../infra/cloudflare/relay/README.md#論理フェンスでの切替) に定める。旧 KV は保持し、旧 writer / HMAC へ戻さない。
 
 | ルート | 実体 | 内容 |
@@ -98,31 +98,12 @@ KV writer のない D1 認証コードと新 `SESSION_HMAC_SECRET` の同時 upl
 | `/inbox`（WebSocket） | DeviceDO | ペア成立通知の真 push + **接続ノック**（§着信検知）。未読はキュー（TTL 1h・最大 50 件）に積んで接続時 flush。knock は transient で積まない。device 別接続 rate limit + 1 DeviceDO 最大 4 接続 |
 | `/pair/session`・`/pair/create`・`/pair/link` | **D1** `ferry_ledger`（session / nonce / pairs / outbox） | セッション登録・QR ペア成立・ワンタイムコード貼付ペア成立。nonce 消費、ペア確定、宛先別の配送予定を同一 batch で保存する |
 | `/pairs/{pairId}`（PUT/GET/DELETE、bearer 当事者のみ） | D1 `pairs` | ペア台帳 SSoT。GET 404 で remote-unpair 検出（`PairSyncService`）。DELETE は相手 inbox へ unpair push |
-| `/ferry-relay`（WebSocket） | **RelayDO + RelayQuotaDO** | 転送リレー本体（Hibernation 対応）と quota 予約。`wrangler.toml` の `QUOTA` / migration v4（v1〜v3 は不変）。pairId は `SALT` 付き SHA-256 で DO 名化（生 pairId 漏洩による横入り防止）。入室認可は optional 段階移行（下記） |
 
 **ペア通知の配送**: `pairing_outbox` は宛先ごとの固定 payload と元の作成時刻・1 時間の期限を保持する。DeviceDO の永続受理後だけ当該 event / 宛先の行を削除し、片側失敗や応答不明では残して再送する。`pairing_generations` は解除後も世代を比較できるよう保持し、DeviceDO の受理・保存・flush でも古い成立 / 解除を排除する。inbox 接続では認証した本人だけを、毎分 cron では due 行を上限付きで処理する。空の定期確認は 1 日 1,440 回の indexed D1 読み取りを追加するが、全 DeviceDO を起こす走査はしない。日次の session / nonce cleanup は元の cron に限定する。
 
-**`/ferry-relay` の入室認可と段階移行**: `RELAY_AUTH_MODE=optional` / `PAIR_LEDGER_MODE=transition` では、`Upgrade: websocket` の前に Bearer と D1 台帳を判定する。
+**Rate limit の枠分け**（`wrangler.toml` の `unsafe.bindings`）: `RATELIMIT_IP`(60/60s、bearer 無しの `/auth/token`・`/pair/create`) / `RATELIMIT_DEVICE`(30/60s、**低頻度**な `/auth/token`・`/pair/link` と `inbox:{deviceId}` の独立 key) / `RATELIMIT_SIG`(600/60s、`/sig/*` 専用) / `RATELIMIT_SESSION`(5/60s)。⚠️ **`/sig/*` に `RATELIMIT_DEVICE` を流用しないこと**。シグナリングは接続 1 回で **offer POST + answer GET 400ms ポーリング ≒ 52 req**、経路 Probe 1 回 ≒ 17 req を消費するため 30/60s では枠を焼き切り、**送信側が「相手が返した answer を読む GET」を自分で 429 させて必ず `PeerUnreachableException`（相手から応答がありません）で失敗する**（v1.0.70 で実際に発生。429 も枠を消費するのでポーリング継続中は回復せず自己閉塞する）。実測ピーク ≒ 90 req/分。
 
-- **有効な Bearer + D1 participant**: `cfToken` の subject と pairId 当事者を照合し、auth quota 枠で入室する。
-- **Bearer なし、または台帳未移行で participant を確認できない**: 互換性のため legacy 小枠へ入室する。未認証を無制限にはしない。
-- **Bearer が存在するが署名・期限・participant 検証に失敗**: 拒否する。invalid bearer を legacy へ降格してはならない。
-
-現行クライアントはリレー Bearer を fail-closed で取得・送出し、取得失敗・空値・期限切れなら接続しない。legacy 枠を使うのは Bearer をまだ送らない出荷済み旧版だけである。普及後に `RELAY_AUTH_MODE=required` / `PAIR_LEDGER_MODE=required` へ反転し、legacy 経路を廃止する。
-
-`RelayQuotaDO` は SQLite-backed Durable Object として、global breaker、同時 room 数、bytes / messages / duration の月次・セッション quota、idle timeout、1 MiB frame cap の予約を強整合に直列化する。予約は入室前に行い、セッション中のフレーム処理は lease の bytes / messages / duration / frame 上限で制御する。auth/legacy が同じ room に混在した場合は共有 lease を legacy 小枠へ原子的に降格し、legacy 月次枠にも予約する。同じ lease の `offer` / `answer` は各1回だけ入室でき、settle/応答障害後の再入室で上限を反復利用できない。quota 状態と次回 alarm は同じ storage transaction で確定し、クラッシュ・強制終了・異常切断時は未確定予約を全消費扱いにする（安全側）。RelayDO 側も quota reserve の `await` をまたぐ入室判定を直列化し、同一 role の同時接続を1本に限定する。reserve 待機中に旧 room の close/settle 世代が変わった場合は、実測 settle の完了を待って stale lease の accept を拒否する。room 合算 counter は両 attachment へ複製するため、片方の socket が切断一覧から先に消えても残存側だけで全量を settle できる。breaker / quota 設定不備は認証・D1 より前に遮断する。
-
-| 枠 | bytes | messages | duration | idle / concurrency |
-|---|---:|---:|---:|---:|
-| global 月次（auth + legacy 合算） | 500 GiB | 10,000,000 | 500 h | — |
-| auth セッション | 10 GiB | 200,000 | 3 h | 5 min |
-| legacy 月次 | 10 GiB | 200,000 | 10 h | — |
-| legacy セッション | 256 MiB | 8,192 | 15 min | 2 min |
-| global | — | — | — | 16 rooms / `RELAY_CIRCUIT_OPEN` |
-
-**Rate limit の枠分け**（`wrangler.toml` の `unsafe.bindings`）: `RATELIMIT_IP`(60/60s、bearer 無しの `/auth/token`・`/pair/create`) / `RATELIMIT_DEVICE`(30/60s、**低頻度**な `/auth/token`・`/pair/link` と `inbox:{deviceId}` の独立 key) / `RATELIMIT_SIG`(600/60s、`/sig/*` 専用) / `RATELIMIT_SESSION`(5/60s) / `RATELIMIT_RELAY`(60/60s、relay upgrade 専用)。⚠️ **`/sig/*` に `RATELIMIT_DEVICE` を流用しないこと**。シグナリングは接続 1 回で **offer POST + answer GET 400ms ポーリング ≒ 52 req**、経路 Probe 1 回 ≒ 17 req を消費するため 30/60s では枠を焼き切り、**送信側が「相手が返した answer を読む GET」を自分で 429 させて必ず `PeerUnreachableException`（相手から応答がありません）で失敗する**（v1.0.70 で実際に発生。429 も枠を消費するのでポーリング継続中は回復せず自己閉塞する）。実測ピーク ≒ 90 req/分。`RATELIMIT_RELAY` は IP 単位の乱打を抑える補助であり、入室 quota の正本ではない。
-
-**料金と採用範囲**: 料金・無料枠・月額への適合は契約プランと実使用で変わるため断言しない。Cloudflare 公式の [WebSocket Hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/) では、Hibernation 可能なアイドル中 DO は duration 課金が発生しない。[料金仕様](https://developers.cloudflare.com/durable-objects/platform/pricing/) では compute request billing に限り incoming WebSocket message に 20:1 の換算が適用される（メトリクスの実数は変わらない）。リレーのデータ経路として R2 ペイロード保管・TURN・BYO relay は今回採用せず、後段候補とする（更新配信の R2 は別用途）。
+**料金と採用範囲**: 料金・無料枠・月額への適合は契約プランと実使用で変わるため断言しない。リレー転送（WebSocket / Durable Object 中継）は Cloudflare 枠の消費と運用負荷を避けるため 2026-12-20 に撤去した。R2 ペイロード保管・TURN・BYO relay も採用しない（更新配信の R2 は別用途）。
 
 **Cleanup ポリシー**（旧 firebase-cleanup.yml の置換）:
 
@@ -161,9 +142,9 @@ OS 依存処理は実行時分岐（`OperatingSystem.IsWindows()/IsMacOS()/IsLin
 - **起動時の表示状態** (`MainWindow.SetSettingsService` / `OnOpened`): 保存サイズ・位置・最大化は初回 `Show` 前に復元する。`StartMinimized` は初回 `OnOpened` 後、`ApplicationIdle` のディスパッチで一度だけ適用する。`Loaded` 内での最小化はネイティブ表示処理と競合しうるため使わない。Hide→Show では起動時最小化と保存サイズの復元を繰り返さない。実ウィンドウの再現検証は `tests/Ferry.StartupSmoke/README.md` を参照する。
 - **ファイラ起動** (`Util.ShellHelper.OpenFolder`): Win=`explorer.exe` / mac=`open` / Linux=`xdg-open`。非 Windows は `ArgumentList` でパスを渡す
 - **通知音** (`Util.NotificationSound.Play`): 受信完了時に `TransferService.CompleteReceive`(検証成功・AutoAccept 経路含む)から呼ぶ。Win=`MessageBeep`(user32 P/Invoke。`System.Media.SystemSounds` は Windows 専用アセンブリ依存で cross-plat net11.0 から参照不可) / mac=`afplay Glass.aiff` / Linux=`canberra-gtk-play`→`paplay`。設定 `EnableNotificationSound` が ON かつ送信元ピアが `AppSettings.MutedPeerIds` に無いときのみ鳴らす(best-effort、失敗は無視)。`MutedPeerIds` はこのゲートが唯一の consumer（populate する per-peer ミュート UI は未実装の足場）
-- **macOS Local Network 許可**: LAN 直結（TCP/UDP）は macOS のローカルネットワークプライバシ対象。`build/resources/app/App.plist` に `NSLocalNetworkUsageDescription` を持たせ、初回プロンプトに自前文言を出す（拒否されると直結不可→リレー転落）。mDNS/Bonjour 不使用のため `NSBonjourServices` は不要
+- **macOS Local Network 許可**: LAN 直結（TCP/UDP）は macOS のローカルネットワークプライバシ対象。`build/resources/app/App.plist` に `NSLocalNetworkUsageDescription` を持たせ、初回プロンプトに自前文言を出す（拒否されると直結不可→UDP ホールパンチのみになる）。mDNS/Bonjour 不使用のため `NSBonjourServices` は不要
 - **データ配置パス** (`Util.AppPaths`): ログ出力先を OS 別に解決（Win=`%LOCALAPPDATA%\Ferry\logs` / mac=`~/Library/Logs/Ferry` / Linux=`~/.local/share/Ferry/logs`）。`LocalApplicationData` の mac 非慣習・空文字化リスクを明示パスで回避。settings/peers は移行リスクで `ApplicationData` 据置（詳細は §ログとデバッグ）
-- **ファイアウォール** (`FirewallHelper`): Windows のみ netsh で受信許可。mac は署名済みアプリの初回 listen 時に OS が許可ダイアログ、Linux は ufw/firewalld 手動許可（いずれも未許可なら直結失敗→リレー）
+- **ファイアウォール** (`FirewallHelper`): Windows のみ netsh で受信許可。mac は署名済みアプリの初回 listen 時に OS が許可ダイアログ、Linux は ufw/firewalld 手動許可（いずれも未許可なら TCP 直結失敗→UDP ホールパンチへ。それも失敗すれば接続失敗）
 
 ### 自動更新と配信（CI/CD）
 
@@ -178,7 +159,7 @@ Velopack による自動更新の配信元は **Cloudflare R2**（カスタム�
 - `velopack.yml` — Velopack 自動更新パッケージ（`vpk pack --channel <runtime>` → `releases.<channel>.json` + nupkg）。**win-x64 / win-arm64 は matrix から除外済み** — 未署名 win フィードが `windows-release` ジョブの署名済み成果物を R2 上で上書きしないため。**osx-arm64 は Developer ID 署名 + notarytool 公証**（一時キーチェーンに証明書 .p12×2 をインポート → `notarytool store-credentials`（**app-specific password 方式**）→ `vpk pack` に `--signAppIdentity` / `--signInstallIdentity` / `--notaryProfile` を渡して .app codesign → .pkg productsign → 公証 → stapler を自動実行。要 Apple Secrets 8 個、手順は [`docs/operations/macos-signing.md`](docs/operations/macos-signing.md)。⚠️ 公証は **app-specific password 方式必須** — App Store Connect API キー方式は Team Key + Developer 権限でないと `invalidAsn1` で失敗する。`matrix: fail-fast: false` で osx 失敗時に linux を巻き込まない）。linux は署名不要
 - `r2-upload` job — フィードとインストーラを `Publish-R2Object`（`scripts/R2Distribution.Common.ps1`）で R2 にアップロード（要 Secrets: `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`）。**cleanup は R2 上の `releases.win-*.json` を keep set に取り込む**（CI 成果物に win manifest が無いため、取り込まないと署名済み win nupkg を「manifest 外」と誤判定して削除する。取得失敗時は安全側で cleanup を中止）
 
-> **relay Worker の自動デプロイ（版タグの配信とは独立・main の path 変更でトリガー）**: `deploy-relay.yml` が `infra/cloudflare/relay/**` 変更時に `wrangler deploy` で自動配信する（手動デプロイ忘れによる「コードと本番の乖離」事故＝2026-06-23 の `/auth/token` 426 の再発防止）。Bridge ページ（`public/`）もこの Worker の Static Assets なので同時に配信される。
+> **relay Worker の自動デプロイ（版タグの配信とは独立・main の path 変更でトリガー）**: `deploy-relay.yml` が `infra/cloudflare/relay/**` 変更時に `wrangler deploy` で自動配信する（手動デプロイ忘れによる「コードと本番の乖離」事故＝2026-06-23 の `/auth/token` 426 の再発防止）。Bridge ページ（`public/`）もこの Worker の Static Assets なので同時に配信される。⚠️ `wrangler.toml` の migration `v5`（RelayDO / RelayQuotaDO の `deleted_classes`）を含む変更を main へ push すると、この自動配信で両クラスの保存状態が削除される。配信してよいかを人が判断してから push する。
 
 > ℹ️ `package.yml` の win portable zip (`ferry_*.zip`) は引き続き CI で生成される未署名バイナリ（ランディングページ未参照のため影響は限定的）。署名対象に含めたい場合はローカルスクリプトへの移植が必要。
 
@@ -188,7 +169,7 @@ Velopack による自動更新の配信元は **Cloudflare R2**（カスタム�
 
 ### 転送プロトコル
 
-TCP / WebSocket 上の長さプレフィクス付きバイナリプロトコル（`TransferProtocol.cs` + `FileChunker.cs` + `LengthPrefixedStream.cs`）。チャンクサイズ **64KB** (P-15 で旧 16KB から 4 倍化、`TransferProtocol.ChunkSize` 定数参照)。
+TCP / UDP 上の長さプレフィクス付きバイナリプロトコル（`TransferProtocol.cs` + `FileChunker.cs` + `LengthPrefixedStream.cs`）。チャンクサイズ **64KB** (P-15 で旧 16KB から 4 倍化、`TransferProtocol.ChunkSize` 定数参照)。
 
 メッセージ種別一覧 (`TransferProtocol.cs` の `const byte` で定義):
 
@@ -200,7 +181,7 @@ TCP / WebSocket 上の長さプレフィクス付きバイナリプロトコル�
 | FileReject | 0x04 | 拒否通知 (`[0x04][TransferId 16byte][reason UTF-8]`) — v12 で TransferId プレフィクス追加 |
 | **FileHash** | **0x05** | SHA-256 ハッシュ後送り (送信側が全 chunk 送信後に送付、P-3 で導入) |
 | **FileApprove** | **0x06** | 受信承認通知 (受信側が承認時に送信、送信側はこれを待ってチャンク送信開始、v1 で導入) |
-| **FileFlowAck** | **0x07** | フロー制御 ACK (`[0x07][TransferId 16byte][receivedChunkCount 4byte]`)。受信側が `FlowAckIntervalChunks`(64=4MB) ごと + 完了時に書き込み済みチャンク数を返す。送信側は `FlowControlWindowChunks`(512=32MB) を超えて先行しないよう待機 (v1.0.46 で導入、後述「リレー経路のフロー制御」) |
+| ~~FileFlowAck~~ | 0x07 | 欠番。旧リレー経路専用のフロー制御 ACK で、リレー転送の撤去（2026-12-20）とともに廃止した |
 | **FolderBatchEnd** | **0x08** | `[0x08][BatchId 16byte]`。フォルダ送信操作の終端。未着後続のための保存先予約を閉じる。旧版は未知種別として無視する |
 | Ping / Pong | 0x10 / 0x11 | キープアライブ |
 | ResumeRequest / ResumeResponse | 0x20 / 0x21 | レジューム関連 (現状応答は false 固定) |
@@ -209,11 +190,7 @@ TCP / WebSocket 上の長さプレフィクス付きバイナリプロトコル�
 
 UDP ホールパンチ経由の場合は `UdpHolePunchTransport` が信頼性レイヤー（選択的 ACK・フラグメンテーション 1187 bytes・スライディングウィンドウ 128）を提供する。順序保証はトランスポート層ではなく上記の chunkIndex ベース書き込みで担保している。
 
-**リレー経路のフロー制御 (v1.0.46 追加)**: WebSocket リレー (`ClientWebSocket.SendAsync`) はローカル送信バッファ受理で即返るため、TCP/UDP のような end-to-end バックプレッシャーが効かない。これが無いと送信側が受信側のドレイン速度（多くは受信側のダウンロード帯域）を超えてチャンクを流し込み、Cloudflare 中継バッファが膨張して **転送開始 ~55秒で接続が close handshake 無しに切断**される（大容量ファイルのみ再現。小さいファイルは溢れる前に完了）。対策として `FileFlowAck (0x07)` によるアプリ層スライディングウィンドウを導入: 受信側が `HandleFileChunk` で `FlowAckIntervalChunks`(64) ごと + 完了時に書き込み済みチャンク数を返し、送信側 `SendChunksAsync` は `index - FlowAckedChunks >= FlowControlWindowChunks`(512=32MB) の間 `Task.Delay(10)` で待機（`FlowAckStallTimeoutMs`=60s で打ち切り）。これで中継バッファを ~32MB に抑え、転送は受信側帯域で律速されつつ完走する。TCP/UDP 経路では各 transport の自然なバックプレッシャーが先に効くため待機はほぼ発生しない。FlowAck は累積カウントなので 1 個欠落しても次の ACK で回復する。
-
-> **なぜ ~55秒切断が起きたか / なぜ 32MB が安全か**: Cloudflare Durable Object は 1 インスタンス 128MB メモリ割当で、その送信 WebSocket は backpressure 未実装 (workerd#988)。FlowAck が無いと受信側ドレイン未了分が DO メモリに線形に積まれ、128MB 超過で isolate がメモリ超過リセット → close handshake 無しに切断する (これが「~55秒」の正体)。FlowAck 導入後はリレー DO に積まれる未ドレイン分 ≒ 送信先行 32MB + wire/受信 OS バッファ数MB ≈ 最悪 ~40MB で、128MB に対し約 3〜4 倍マージン。よって窓 512 (=32MB) は縮める必要がない (縮めると高 RTT でスループット低下)。Cloudflare の WebSocket メッセージ上限は 2025-10-31 に 1 MiB → 32 MiB へ引上げ済みで 64KB チャンクには無関係。
->
-> **フロー制御が実際に発火したかの確認 (v1.0.47 で診断ログ追加)**: `SendChunksAsync` の窓待機が初めて発火した時に Info ログ「フロー制御 window 発火（受信ドレイン律速に移行）」を 1 度だけ出す (`%LOCALAPPDATA%\Ferry\logs`)。**このログが出ていれば送信が受信ドレインに律速された＝中継バッファは 32MB で頭打ち**。出ないまま完走した場合は (a) ファイルが窓 (32MB) 未満で構造的に未行使 (b) 受信が十分速い、のどちらか。受信側で帯域を絞っても送信が減速しないように見える時は、まず ① 経路が Relay か (`接続完了！ 経路:` ログ) ② ファイルが 32MB 超か ③ 絞りが受信↔Cloudflare edge のソケット読み出しに実効しているか (Relay ではローカル帯域絞りは受信↔edge 間にしか効かず、送信→DO 流入は独立) を確認する。受信側を一時停止すると送信側が 512 chunk で確実に待機に入る。`HandleFileFlowAck` も Debug ログで ack 到達と item 解決 (`found`) を出す。
+> **リレー経路のフロー制御（`FileFlowAck` 0x07 / 窓 512 = 32MB）は 2026-12-20 に撤去した**。WebSocket リレー（Durable Object 中継）の送信バッファ膨張による切断対策だったため、リレー転送とともに不要になった。TCP / UDP 経路は各 transport 自身のバックプレッシャー（TCP の輻輳制御 / UDP の選択的 ACK + スライディングウィンドウ）に任せる。
 
 > **レジュームは「先頭から再送」方式**（`ResumeTransferAsync`）。受信側は承認時にファイルを再作成するため、部分再送ではなく全チャンクを送り直す。
 >
@@ -254,7 +231,7 @@ optional `FolderBatchId` は送信元フォルダの選択ごとに発行し、V
 - **相手表示名の伝播**: `PairedPeer.DisplayName` を明示バッキングフィールド + `SetProperty` に変更（plain プロパティのままなので AOT の `PeerRegistryJsonContext` シリアライズは維持）。`PresencePollLoop` の `peer.DisplayName =` 代入が変更通知を出し、**左ペイン（ピアリスト）も右ペインも更新**される。旧 plain auto-property は通知が無く左ペインが古い名前のままだった
 - **経路バッジ「状態取得中」固着の解消**: `ConnectionViewModel.ProbePeerRouteAsync` は **probe が `Unknown` を返しても既に有効な Route を持つピアは据え置く**（転送中の probe 競合タイムアウトで `Unknown` 退行しない）。`RefreshPeersAsync` は接続中ピア（`_connectionService.ConnectedPeer?.SessionId == peer.PeerId`）には probe せず `_connectionService.Route` を即反映。offline 時の `Unknown` 化は `!isOnline` 分岐が担当
 - **ファイルパスのマーキー**: `Controls/MarqueeTextBlock`（`Decorator` 派生・テンプレート非依存・子 TextBlock をコード保持・**クラス共通の単一 `DispatcherTimer`** で `TranslateTransform.X` を更新）。行ごとにタイマーを立てると流れている行数ぶん Dispatcher キューを埋めるため登録制にしている。`IsEffectivelyVisible` がfalse のインスタンス（設定タブ表示中・トレイ格納中）は tick 側でスキップし、全件不可視ならタイマーごと停止する。収まる時は静止、はみ出す時のみ左へ流す。`TransferView` の Row2 パス表示を差し替え
-- **転送レート(bps)**: `TransferViewModel` の 1 秒 `DispatcherTimer`（`OnRateTimerTick`）が `VisibleTransfers` の InProgress 項目について **転送開始からの累積平均**（総転送バイト ÷ 経過秒）で bps を算出し `TransferItem.RateText` を更新（停止/完了/一時停止でクリア）。瞬間差分はチャンクのバースト/フロー制御待ちで乱高下するため累積平均に統一。整形は `Util.Formatting.FormatBitrate`（1000 区切り）。開始基準は素フィールド `RateStartBytes`/`RateStartTick`（一時停止/完了で `RateStartTick=0` にリセットし、停止区間を平均に含めない＝再開後は再開時点からの平均）
+- **転送レート(bps)**: `TransferViewModel` の 1 秒 `DispatcherTimer`（`OnRateTimerTick`）が `VisibleTransfers` の InProgress 項目について **転送開始からの累積平均**（総転送バイト ÷ 経過秒）で bps を算出し `TransferItem.RateText` を更新（停止/完了/一時停止でクリア）。瞬間差分はチャンクのバーストで乱高下するため累積平均に統一。整形は `Util.Formatting.FormatBitrate`（1000 区切り）。開始基準は素フィールド `RateStartBytes`/`RateStartTick`（一時停止/完了で `RateStartTick=0` にリセットし、停止区間を平均に含めない＝再開後は再開時点からの平均）
 - **送受信日時**: `TransferItem.CreatedAt`（生成時 `DateTime.Now`）+ `CreatedAtText`（`yyyy-MM-dd HH:mm:ss`）を全履歴行（ファイル名行の右）に常時表示。重複回避のため `DisplayInfo` の完了時刻連結は撤去
 - **受信フォルダを開くボタン**: 保存先バー（`MainWindow` 上部）の 📂 に一本化。OS ファイラ起動は `Util.ShellHelper.OpenFolder`、保存先は `MainWindow.axaml.cs` の `OnOpenSaveDirClick`（`_settingsService.Settings.SaveDirectory` 優先）から取得。`TransferView` ヘッダにも一時的に 📂 を置いていたが「開くボタンが 3 つある」状態を避けるため撤去し保存先バーのみに集約
 - **Bridge の URL 貼り付けペアリング撤去**: `src/Ferry.Bridge/`（index.html + bridge.js）からモード B（URL ペースト）を削除。このページはカメラ付き端末（スマホ）でしか到達しないため。モード選択はカメラ 1 枚のみ（自動カメラ起動はしない方針は維持）
@@ -287,7 +264,7 @@ xUnit v3 + NSubstitute。テスト内の非同期メソッドには `TestContext
 
 ### ログとデバッグ
 
-**SuperLightLogger**（log4net 互換シム + 内蔵 File Target、Native AOT 安全）でファイル出力。出力先は OS 別に `Util.AppPaths.GetLogDirectory` が解決する: **Win=`%LOCALAPPDATA%\Ferry\logs`** / **mac=`~/Library/Logs/Ferry`**（慣習どおり Console.app から見える・常に存在し書込可。`LocalApplicationData` は mac で `~/.local/share` 隠し＝非慣習かつ空文字化のリスクがあるため明示パスに寄せている） / **Linux=`~/.local/share/Ferry/logs`**（XDG）。ファイル名は `Ferry_YYYYMMDD.log`。DEBUG は全レベル、Release は Info 以上（接続フォールバックの各段を本番でも追えるようにするため）。IP 等の PII はログ出力時に `Util.Logger.MaskIp` で末尾オクテットを伏せる。`Logger.Initialize` は失敗時に `%TEMP%`（mac/Linux は `$TMPDIR`）へフォールバックする（`Program.cs`）。なお settings.json / peers.json は DeviceId・ペア情報の移行リスクがあるため従来の `ApplicationData`（mac=`~/.config/Ferry`）配置のまま。`Util.Logger` は内部で `SuperLightLogger.ILog` を保持し、`LogManager.Configure(b => b.AddSuperLightFile(...).SetMinimumLevel("Trace"))` でローリング設定（旧 NLog から 2026-05 に移行）。
+**SuperLightLogger**（log4net 互換シム + 内蔵 File Target、Native AOT 安全）でファイル出力。出力先は OS 別に `Util.AppPaths.GetLogDirectory` が解決する: **Win=`%LOCALAPPDATA%\Ferry\logs`** / **mac=`~/Library/Logs/Ferry`**（慣習どおり Console.app から見える・常に存在し書込可。`LocalApplicationData` は mac で `~/.local/share` 隠し＝非慣習かつ空文字化のリスクがあるため明示パスに寄せている） / **Linux=`~/.local/share/Ferry/logs`**（XDG）。ファイル名は `Ferry_YYYYMMDD.log`。DEBUG は全レベル、Release は Info 以上（接続の各段（TCP → UDP）を本番でも追えるようにするため）。IP 等の PII はログ出力時に `Util.Logger.MaskIp` で末尾オクテットを伏せる。`Logger.Initialize` は失敗時に `%TEMP%`（mac/Linux は `$TMPDIR`）へフォールバックする（`Program.cs`）。なお settings.json / peers.json は DeviceId・ペア情報の移行リスクがあるため従来の `ApplicationData`（mac=`~/.config/Ferry`）配置のまま。`Util.Logger` は内部で `SuperLightLogger.ILog` を保持し、`LogManager.Configure(b => b.AddSuperLightFile(...).SetMinimumLevel("Trace"))` でローリング設定（旧 NLog から 2026-05 に移行）。
 
 **通信デバッグのポイント:**
 - SDP offer/answer の待機: `SDP 受信(CF, offer|answer)` / `SDP ポーリングエラー(CF, ...)` ログで状態を確認（404 継続 = PairDO に相手の書き込みが無い）。着信検知は `接続ノック受信`（Debug）と `CF inbox WebSocket 接続成立`（Debug）で追う

@@ -55,7 +55,4 @@ public enum ConnectionRoute
 
     /// <summary>STUN による NAT 越え P2P 接続。サーバー非経由。</summary>
     StunAssisted,
-
-    /// <summary>WebSocket リレー (Cloudflare RelayDO) 経由の接続。サーバーがボトルネック。</summary>
-    Relay,
 }

@@ -19,7 +19,7 @@
 |---|---|
 | PairDO（pairId 単位） | signaling（offer / answer / endpoint / probe）。alarm で TTL cleanup |
 | DeviceDO（deviceId 単位） | presence + pairing inbox（WS push + 未読キュー） |
-| RelayDO / RelayQuotaDO | WebSocket リレー本体と、入室 quota の強整合予約 |
+| RelayDO / RelayQuotaDO | WebSocket リレー本体と、入室 quota の強整合予約（リレー転送の撤去に伴い 2026-12-20 に廃止） |
 | D1 `ferry_ledger` | sessions / pairing_nonces / pairs（永続 SSoT は pairs のみ） |
 | KV `DEVICE_KEY_BINDING` | deviceId と公開鍵の first-write-wins binding |
 | Workers Static Assets | Bridge QR ページ（Firebase Hosting の置き換え） |
@@ -29,5 +29,4 @@ DO のキーは `idFromName(SHA256(id + SALT))` にして、生の ID で横か�
 ## 詳細
 
 - 認可とエンドポイント対応表（C# メソッド ↔ CF ルート）: [cf-signaling-endpoints.md](cf-signaling-endpoints.md)
-- リレー入室認可と quota の枠: [relay-quota-policy.md](relay-quota-policy.md)
 - 段階移行の Step、台帳整合、テスト: [cf-migration-steps.md](cf-migration-steps.md)

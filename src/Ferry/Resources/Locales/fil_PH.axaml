@@ -88,7 +88,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">Sinusubukang direktang TCP…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">Kinukuwestyon ang STUN server…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP hole punching…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">Kumokonekta sa pamamagitan ng relay…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">Ipakita ang Window</x:String>
@@ -174,8 +173,6 @@ Hindi ito maibabalik.</x:String>
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">Direktang koneksyon sa LAN (TCP) — pinakamabilis, pinakamataas na bandwidth</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">Direktang koneksyong P2P (UDP hole punching + STUN) — sa buong internet</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">Iniruruta sa server (TURN/WebSocket) — kayang tumawid sa firewall</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">Sinusuri</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">Sinusuri ang ruta ng koneksyon…</x:String>
   <x:String x:Key="Text.SaveBar.Open" xml:space="preserve">Buksan ang folder ng pag-save</x:String>

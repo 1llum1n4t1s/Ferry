@@ -24,6 +24,5 @@
 | `SubmitPairingAsync`（コード貼付） | `POST /pair/link` | bearer 必須 |
 | `StartWatchingPairing` | `GET /inbox`（WS） | 接続時に未読を flush（60s gate） |
 | pairs 系 | `PUT` / `GET` / `DELETE /pairs/{pairId}` | 404 / 401 / 5xx を区別。unpair は inbox push も送る |
-| `WebSocketRelayTransport` | `GET /ferry-relay`（Upgrade） | [relay-quota-policy.md](relay-quota-policy.md) |
 
 PairDO は `createdAt` から 1h を過ぎたデータを消す。lazy cleanup が主で、alarm は補助にとどめる。

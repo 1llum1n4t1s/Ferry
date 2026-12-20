@@ -45,7 +45,7 @@ public partial class App : Application
     /// <summary>自動更新の配信元 URL（Cloudflare R2 ferry-updates 経由）。</summary>
     private const string UpdateBaseUrl = "https://ferry.kagayoi.com";
 
-    // rere #D-004: Bridge / Relay の各 URL は Ferry.AppConstants に一本化し、
+    // rere #D-004: Bridge / Worker API の各 URL は Ferry.AppConstants に一本化し、
     // settings.json からの書き換えを廃止した（改ざん面の対称化。UpdateBaseUrl と同方針）。
 
     /// <summary>サポートロケールの表示順+表示名の単一の真実の源。<see cref="Dictionary{TKey,TValue}"/> の
@@ -278,7 +278,7 @@ public partial class App : Application
             // cfHttp は /auth/token を含む CF 通信すべてで共有する。CfTokenProvider に渡し忘れると
             // 認証だけ HttpClient 既定の 100 秒タイムアウトになり、SendAsync が毎回先頭で通す
             // EnsureTokenAsync が最大 100 秒返らない → 接続確立の有界待機（answer 20s / endpoint 10s）が
-            // 空振りしてリレー転落や PeerUnreachableException に化ける。
+            // 空振りして接続失敗や PeerUnreachableException に化ける。
             var cfHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(30) };
             var cfTokenProvider = new Infrastructure.CfTokenProvider(deviceIdentity, settings.DeviceId, cfHttp);
             cfTokenProvider.IdentityLost += onIdentityLost;
@@ -315,11 +315,7 @@ public partial class App : Application
             // Codex P2 fix (第4弾): ConnectionService に注入して pairs/{pairId} 書込成功時に queued delete を取り消す。
             var pendingPairDeletes = new PendingPairDeleteQueue();
             // CF 単独完結: signaling/auth は signalingFactory / ensureAuthAsync 経由で経路非依存に注入する。
-            // bearerTokenAsync: リレー WebSocket に cfToken を載せるための取得口（サーバ側の必須化は普及後）。
-            var connectionService = new ConnectionService(settings.DeviceId, settings.DisplayName, deviceIdentity, peerRegistry, settingsService, pendingPairDeletes, signalingFactory, ensureAuthAsync, cfTokenProvider.GetCfTokenAsync)
-            {
-                RelayUrl = AppConstants.RelayUrl,
-            };
+            var connectionService = new ConnectionService(settings.DeviceId, settings.DisplayName, deviceIdentity, peerRegistry, settingsService, pendingPairDeletes, signalingFactory, ensureAuthAsync);
             var transferService = new TransferService(connectionService, settingsService);
             TransferService = transferService;
             var qrCodeService = new QrCodeGenerator();

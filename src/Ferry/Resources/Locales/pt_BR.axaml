@@ -86,7 +86,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">Tentando TCP direto…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">Consultando servidor STUN…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP hole punching…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">Conectando via relay…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">Mostrar janela</x:String>
@@ -189,8 +188,6 @@ Esta ação não pode ser desfeita.</x:String>
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">Conexão LAN direta (TCP) — a mais rápida, maior largura de banda</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">Conexão P2P direta (perfuração UDP + STUN) — através da internet</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">Retransmitido pelo servidor (TURN/WebSocket) — atravessa firewalls</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">Verificando</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">Verificando a rota de conexão…</x:String>
   <x:String x:Key="Text.Sidebar.AddPeer" xml:space="preserve">Adicionar pareamento</x:String>

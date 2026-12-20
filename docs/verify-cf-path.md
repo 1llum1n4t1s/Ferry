@@ -39,7 +39,7 @@ Firebase 撤去（`docs/design/cf-only-migration.md`）の Step 5（既定切替
 - 相手アプリを閉じると一定時間で offline 表示
 
 ### 4. 接続確立（PairDO signaling）
-- ファイル送信 → `接続完了！ 経路:` が出る（Direct / StunAssisted / Relay いずれか）
+- ファイル送信 → `接続完了！ 経路:` が出る（Direct / StunAssisted のいずれか。両方失敗した場合は接続失敗でありリレーへは落ちない）
 - offer/answer/endpoint 交換が CF `/sig/{pairId}/*` 経由で成立
 
 ### 5. E2E 暗号（PairSecret）

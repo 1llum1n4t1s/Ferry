@@ -21,7 +21,7 @@ internal static class ServiceChecks
         }
         await Run("corrupt-settings-identity", () => Task.Run(CheckIdentity));
         await Run("secondary-peer-cancel", () => Task.Run(CheckCancel));
-        await Run("secondary-peer-flowack-after-cancel", () => Task.Run(CheckLateFlowAck));
+        await Run("secondary-peer-late-send-after-cancel", () => Task.Run(CheckLateSendAfterCancel));
         foreach (var ending in new[] { "disconnect", "reject", "cancel" })
             await Run("approve-overlap-" + ending, () => Task.Run(() => CheckApprovalOverlap(ending)));
         await Run("folder-sequential-approval", CheckFolder);
@@ -104,13 +104,13 @@ internal static class ServiceChecks
         Require(!connection.Sent.Any(message => message.Data[0] == TransferProtocol.FileApprove), "終了後の承認送信防止");
     }
 
-    private static void CheckLateFlowAck()
+    private static void CheckLateSendAfterCancel()
     {
         using var directory = new ScratchDirectory();
         var connection = new CaptureConnection();
         var settings = new MemorySettings(new AppSettings { SaveDirectory = directory.Path, DownloadKBps = 1, EnableNotificationSound = false });
         using var service = new TransferService(connection, settings);
-        var item = Announce(service, "secondary", "late-flowack.txt");
+        var item = Announce(service, "secondary", "late-send.txt");
         service.ApproveTransfer(item.TransferId.ToString());
         var bucketGate = (SemaphoreSlim)Field(Field(service, "_downloadBucket"), "_gate");
         var receive = new Thread(() => service.HandleReceivedData(FileChunker.CreateChunkMessage(item.TransferId, 0, Canary), "secondary")) { IsBackground = true };
@@ -124,8 +124,10 @@ internal static class ServiceChecks
         }
         finally { bucketGate.Release(); }
         Require(receive.Join(TimeSpan.FromSeconds(5)), "受信処理終了");
-        var flow = connection.Sent.Single(message => message.Data[0] == TransferProtocol.FileFlowAck);
-        Require(flow.Peer == "secondary", "索引回収後のFlowAckも受信元へ送る");
+        // リレー経路の撤去でフロー制御 ACK (FileFlowAck) は送らない。取消後に遅れて何も送らず、Reject だけが受信元へ届く
+        Require(!connection.Sent.Any(message => message.Data[0] == TransferProtocol.FileFlowAck), "FlowAckは送らない");
+        Require(connection.Sent.Any(message => message.Data[0] == TransferProtocol.FileReject && message.Peer == "secondary"), "取消の Reject は受信元へ届く");
+        Require(connection.Sent.All(message => message.Peer == "secondary"), "取消後の送信は受信元だけへ");
         Require(item.State == TransferState.Cancelled && !service.HasActiveTransfer, "取消終端の保持");
     }
 

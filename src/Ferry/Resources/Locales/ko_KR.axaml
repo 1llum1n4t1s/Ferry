@@ -69,7 +69,6 @@
   <x:String x:Key="Text.Status.Phase.TcpConnecting" xml:space="preserve">TCP 직접 연결 시도 중…</x:String>
   <x:String x:Key="Text.Status.Phase.StunQuery" xml:space="preserve">STUN 서버 조회 중…</x:String>
   <x:String x:Key="Text.Status.Phase.UdpHolePunch" xml:space="preserve">UDP 홀 펀칭 중…</x:String>
-  <x:String x:Key="Text.Status.Phase.Relay" xml:space="preserve">릴레이로 연결 중…</x:String>
 
   <!-- Tray Menu -->
   <x:String x:Key="Text.Tray.ShowWindow" xml:space="preserve">창 표시</x:String>
@@ -174,8 +173,6 @@
   <x:String x:Key="Text.Route.Lan.Tooltip" xml:space="preserve">LAN 직접 연결(TCP) — 가장 빠르고 대역폭이 가장 높음</x:String>
   <x:String x:Key="Text.Route.P2p.Badge" xml:space="preserve">P2P</x:String>
   <x:String x:Key="Text.Route.P2p.Tooltip" xml:space="preserve">P2P 직접 연결(UDP 홀 펀칭 + STUN) — 인터넷 너머</x:String>
-  <x:String x:Key="Text.Route.Relay.Badge" xml:space="preserve">RELAY</x:String>
-  <x:String x:Key="Text.Route.Relay.Tooltip" xml:space="preserve">서버를 통한 릴레이(TURN/WebSocket) — 방화벽 통과 가능</x:String>
   <x:String x:Key="Text.Route.Unknown.Badge" xml:space="preserve">확인 중</x:String>
   <x:String x:Key="Text.Route.Unknown.Tooltip" xml:space="preserve">연결 경로를 확인하는 중…</x:String>
   <x:String x:Key="Text.Sidebar.AddPeer" xml:space="preserve">페어링 추가</x:String>
