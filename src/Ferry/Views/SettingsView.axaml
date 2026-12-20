@@ -8,6 +8,16 @@
              x:Class="Ferry.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
 
+    <!-- 設定カード共通の見た目。最下段のカードだけ下余白が広いので Margin は個別に上書きする。 -->
+    <UserControl.Styles>
+        <Style Selector="Border.settingsCard">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16,12" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+    </UserControl.Styles>
+
     <!-- 余白は ScrollViewer の Padding ではなく内側 StackPanel の Margin で取る (Lhamiel 設定タブと同じパターン)。
          Avalonia の ScrollViewer は Padding 下端をスクロール extent に含めないため、Padding 指定だと
          最後の要素 (アップデート確認 / スキップ取消ボタン) がスクロールしきっても見切れる。
@@ -17,7 +27,7 @@
 
             <!-- 一般 -->
             <TextBlock Classes="sectionHeader" Text="{DynamicResource Text.Settings.General}" />
-            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="16,12" Margin="0,0,0,4">
+            <Border Classes="settingsCard">
                 <StackPanel Spacing="8">
                     <TextBlock Classes="settingLabel" Text="{DynamicResource Text.Settings.DisplayName}" />
                     <TextBox AutomationProperties.Name="{DynamicResource Text.Settings.DisplayName}" Text="{Binding DisplayName, Mode=TwoWay}"
@@ -28,7 +38,7 @@
 
             <!-- 外観 -->
             <TextBlock Classes="sectionHeader" Text="{DynamicResource Text.Settings.Appearance}" />
-            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="16,12" Margin="0,0,0,4">
+            <Border Classes="settingsCard">
                 <StackPanel Spacing="12">
                     <!-- テーマ。各 ComboBoxItem.Content は DynamicResource で直接引くため、
                          言語切替で MergedDictionaries 差し替えが起きても ItemsSource は触らず、
@@ -70,7 +80,7 @@
 
             <!-- ファイル -->
             <TextBlock Classes="sectionHeader" Text="{DynamicResource Text.Settings.File}" />
-            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="16,12" Margin="0,0,0,4">
+            <Border Classes="settingsCard">
                 <StackPanel Spacing="12">
                     <!-- 受信ファイルの保存先 (ラベル + readonly TextBox + 「変更」ボタン)。
                          「保存先を開く」アクションは転送タブのヘッダー（ファイル送信ボタンの隣）に集約済み。 -->
@@ -139,7 +149,7 @@
 
             <!-- 動作 -->
             <TextBlock Classes="sectionHeader" Text="{DynamicResource Text.Settings.Behavior}" />
-            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="16,12" Margin="0,0,0,4">
+            <Border Classes="settingsCard">
                 <StackPanel Spacing="12">
                     <!-- Windows 自動起動 -->
                     <Grid ColumnDefinitions="*,Auto">
@@ -175,7 +185,7 @@
 
             <!-- 通知 -->
             <TextBlock Classes="sectionHeader" Text="{DynamicResource Text.Settings.Notification}" />
-            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="16,12" Margin="0,0,0,4">
+            <Border Classes="settingsCard">
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel>
                         <TextBlock Classes="settingLabel" Text="{DynamicResource Text.Settings.NotificationSound}" />
@@ -188,7 +198,7 @@
             <!-- バージョン (Lhamiel 同等パターン: 表示 + 更新確認ボタン (IsCheckingUpdate で無効化)
                  + スキップ中バージョン表示 + スキップ取り消しボタン) -->
             <TextBlock Classes="sectionHeader" Text="{DynamicResource Text.Settings.Version}" />
-            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="16,12" Margin="0,0,0,16">
+            <Border Classes="settingsCard" Margin="0,0,0,16">
                 <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" VerticalAlignment="Center">
                     <!-- 行 0: バージョン表示 + 更新確認ボタン -->
                     <TextBlock Grid.Row="0" Grid.Column="0"

@@ -10,38 +10,17 @@
  */
 
 import type { Env } from './index';
-import { pairLedgerMode, d1Unavailable, ledgerMisconfigured } from './pair-ledger';
+import { requireRegisteredPair } from './pair-ledger';
 import { tryDrainPairingOutbox } from './pairing-outbox';
 import { hashPairId, HEX32_RE as DEVICE_RE, derivePairId } from './ids'; // hashPairId は pairId/deviceId 共通の DO 名ハッシュ
 import { bearerClaims } from './auth';
 import { jsonError, readTextBody } from './http';
 
 /** peer presence の GET を正式ペア当事者に限定する。 */
-async function ensurePresencePair(env: Env, selfId: string, peerId: string): Promise<Response | null> {
-  const mode = pairLedgerMode(env);
-  if (!mode) return ledgerMisconfigured();
-  if (!env.DB) {
-    if (mode === 'required') return d1Unavailable();
-    console.log('presence pair ledger unavailable; legacy transition allowed', JSON.stringify({ mode }));
-    return null;
-  }
-
-  const pairId = derivePairId(selfId, peerId);
-  try {
-    const row = await env.DB.prepare('SELECT pair_id FROM pairs WHERE pair_id=?')
-      .bind(pairId)
-      .first<{ pair_id: string }>();
-    if (row) return null;
-    if (mode === 'required') {
-      // peer の存在を隠しつつ、未ペア GET が DeviceDO を起こさないよう拒否する。
-      return jsonError(403, 'NOT_PAIRED', 'presence read requires a registered pair');
-    }
-    console.log('presence unregistered pair; legacy transition allowed', JSON.stringify({ mode }));
-    return null;
-  } catch (e) {
-    console.error('presence pair ledger D1 failed', String(e));
-    return d1Unavailable();
-  }
+function ensurePresencePair(env: Env, selfId: string, peerId: string): Promise<Response | null> {
+  // peer の存在を隠しつつ、未ペア GET が DeviceDO を起こさないよう required では 403 で拒否する。
+  return requireRegisteredPair(env, derivePairId(selfId, peerId), 'presence', () =>
+    jsonError(403, 'NOT_PAIRED', 'presence read requires a registered pair'));
 }
 
 async function deviceStub(env: Env, deviceId: string): Promise<DurableObjectStub> {

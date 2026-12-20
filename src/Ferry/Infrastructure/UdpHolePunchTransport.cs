@@ -156,11 +156,16 @@ public sealed class UdpHolePunchTransport : ITransport
         {
             try
             {
-                await _udp.SendAsync(punchPacket, punchPacket.Length, _remoteEp);
+                await _udp.SendAsync(punchPacket, _remoteEp, ct);
             }
             catch (SocketException ex)
             {
                 Util.Logger.Log($"PUNCH 送信エラー: {ex.Message}", Util.LogLevel.Warning);
+            }
+            catch (OperationCanceledException)
+            {
+                // 送信中のキャンセルも待機中のキャンセルと同じく、確立済みかの判定へ抜ける
+                break;
             }
 
             try
@@ -218,7 +223,7 @@ public sealed class UdpHolePunchTransport : ITransport
 
                 try
                 {
-                    await _udp.SendAsync(frag, frag.Length, _remoteEp);
+                    await _udp.SendAsync(frag, _remoteEp, deadlineCts.Token);
                 }
                 catch (SocketException ex)
                 {
@@ -387,7 +392,7 @@ public sealed class UdpHolePunchTransport : ITransport
                         info.SentAtTick = now;
                         try
                         {
-                            await _udp.SendAsync(info.Packet, info.Packet.Length, _remoteEp);
+                            await _udp.SendAsync(info.Packet, _remoteEp, ct);
                         }
                         catch (OperationCanceledException)
                         {
@@ -473,7 +478,7 @@ public sealed class UdpHolePunchTransport : ITransport
         }
     }
 
-    private void HandleData(byte[] packet)
+    internal void HandleData(byte[] packet)
     {
         // 確立前（双方向開通確認の前）に届いた DATA は ACK も配送もせずドロップする。
         // 非対称タイミング: 片側が PUNCH_ACK を先に受けて確立→送信開始する一方、もう片側は自分の
@@ -493,6 +498,17 @@ public sealed class UdpHolePunchTransport : ITransport
 
         // 攻撃者制御の生値を弾く（OOM・配列外アクセス防止）
         if (fragCount == 0 || fragCount > MaxFragments || fragIdx >= fragCount) return;
+
+        // フラグメントのペイロード長も上限と突き合わせる。正規の送信側は MaxFragmentData 以下しか作らない。
+        // 未検証だと UDP の最大長 (~64KB) のフラグメントを MaxFragments 個まで保持でき、
+        // MaxFragments の見積り (約 19MB) を大きく超えるメモリを消費させられる。ACK も返さず捨てる。
+        if (packet.Length - (PacketHeaderSize + FragmentHeaderSize) > MaxFragmentData)
+        {
+            Util.Logger.Log(
+                $"UDP 受信: 上限超過のフラグメントを破棄 (payload={packet.Length - (PacketHeaderSize + FragmentHeaderSize)}B, 上限={MaxFragmentData}B)",
+                Util.LogLevel.Debug);
+            return;
+        }
 
         // P-4: ACK は 5 バイトの固定長ヘッダのみ。byte[] を新規確保せず、fire-and-forget の
         // 内部で ArrayPool 借用 → SendAsync(ReadOnlyMemory) → Return で alloc を 0 に近づける。

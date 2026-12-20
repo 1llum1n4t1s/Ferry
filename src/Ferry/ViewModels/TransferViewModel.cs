@@ -325,21 +325,15 @@ public sealed partial class TransferViewModel : ViewModelBase, IDisposable
         => item.State is TransferState.Cancelled or TransferState.Error
             || FindTransfer(item.TransferId) is null;
 
+    /// <summary>複数ペア同時接続対応 Stage 6: TransferItem.PeerId 別に進行中（InProgress のみ。Paused は数えない）件数を
+    /// 集計して該当 <see cref="PairedPeer"/> の <see cref="PairedPeer.IsTransferring"/> / <see cref="PairedPeer.ActiveTransferCount"/>
+    /// を更新する。AddTransfer / 完了/エラー/キャンセル/状態遷移時に呼ばれ、
+    /// 左ペインのピアリストに per-peer 転送バッジを反映する。</summary>
     private void RecomputeIsTransferring()
     {
-        // 複数ペア同時接続対応 Stage 6: PairedPeer ごとに進行中転送件数を集計し、
-        // PairedPeer.IsTransferring / ActiveTransferCount を set する（左ペインのバッジ用）。
-        // 集計は Transfers の全行を peerId でグルーピングする線形走査（通常 ~10 行）。
+        // 集計は Transfers の全行を peerId でグルーピングする線形走査（件数は履歴の長さに比例する。
+        // 進捗イベントごとには呼ばず、State が変わったときだけ呼ぶ設計は OnProgressChanged 側のコメントを参照）。
         // 一覧外（PairedPeers に居ない peerId）はスキップする。
-        RecomputePerPeerTransferCounts();
-    }
-
-    /// <summary>複数ペア同時接続対応 Stage 6: TransferItem.PeerId 別に進行中件数を集計して
-    /// 該当 <see cref="PairedPeer"/> の <see cref="PairedPeer.IsTransferring"/> / <see cref="PairedPeer.ActiveTransferCount"/>
-    /// を更新する。AddTransfer / 完了/エラー/キャンセル/状態遷移時に <see cref="RecomputeIsTransferring"/> 経由で呼ばれ、
-    /// 左ペインのピアリストに per-peer 転送バッジを反映する。</summary>
-    private void RecomputePerPeerTransferCounts()
-    {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var t in Transfers)
         {
@@ -480,7 +474,7 @@ public sealed partial class TransferViewModel : ViewModelBase, IDisposable
         }
 
         // 並列転送は内部固定（最大 MaxParallelSends 本まで自動同時送信、ユーザー設定は撤去済み）。
-        // ConnectionService の SendAsync は各 transport (TCP/WebSocket/UDP) で SemaphoreSlim 排他されているため
+        // ConnectionService の SendAsync は各 transport (TCP/UDP) で SemaphoreSlim 排他されているため
         // length-prefix フレームの交錯は起こらない。受信側は TransferId キーの ConcurrentDictionary で
         // 複数受信を独立管理できる。await 継続は UI スレッドに戻るので ObservableCollection / RecomputeIsTransferring
         // は UI スレッドでシリアル化される (Task.WhenAll 並列でもこの不変条件は維持される)。
@@ -514,8 +508,8 @@ public sealed partial class TransferViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// 1 ファイルを送信する。接続確立 → 送信を行い、一過性エラーは <see cref="MaxSendAttempts"/> 回まで
-    /// 自動リトライして UI に「リトライ中」を表示する。再送（ResendAsync）からも呼ばれる。
+    /// 1 ファイル分の送信アイテムを生成・追加して <see cref="SendItemAsync"/> で送る（フォルダバッチなら終了通知も行う）。
+    /// 再送（ResendAsync）からも呼ばれる。リトライの詳細は <see cref="SendItemAsync"/> を参照。
     /// </summary>
     private async Task SendOneFileAsync(string absolutePath, string? relativePath, PairedPeer peer)
     {
@@ -532,7 +526,7 @@ public sealed partial class TransferViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// 既に生成・AddTransfer 済みの送信アイテムを実際に転送する。接続確立 → 送信を行い、
     /// 一過性エラーは <see cref="MaxSendAttempts"/> 回まで自動リトライして UI に「リトライ中」を表示する。
-    /// 複数選択時は呼び出し側が先に全アイテムを AddTransfer し、これを 1 件ずつ直列に呼ぶ。
+    /// 複数選択時は呼び出し側が先に全アイテムを AddTransfer し、これを最大 <see cref="MaxParallelSends"/> 本まで並列に呼ぶ。
     /// </summary>
     private async Task SendItemAsync(TransferItem item, PairedPeer peer)
     {
@@ -776,7 +770,12 @@ public sealed partial class TransferViewModel : ViewModelBase, IDisposable
         // service が受理した（_activeTransfers に転送が乗っている）場合のみ UI を Paused に。
         // 接続待ち / retry backoff 中はサービスに transfer が無く no-op が返るので UI 偽 Paused 表示を避ける。
         if (_transferService.PauseSendTransfer(transferId.ToString()))
+        {
             item.State = TransferState.Paused; // 受理時のみ即時反映（service の進捗イベントでも来る）
+            // 後から来る進捗イベントは VM が既に同じ State を書いているため「状態が変わった」判定に掛からない。
+            // ここで再集計しないと、一時停止中の行がピアの転送中バッジに数えられたまま残る。
+            RecomputeIsTransferring();
+        }
     }
 
     /// <summary>一時停止中の送信を再開する。</summary>
@@ -786,6 +785,8 @@ public sealed partial class TransferViewModel : ViewModelBase, IDisposable
         var item = FindTransfer(transferId);
         if (item is null || !item.CanResumeSend) return;
         item.State = TransferState.InProgress;
+        // Pause と同様、進捗イベント側の再集計は State 不変で走らないのでここで反映する。
+        RecomputeIsTransferring();
         _transferService.ResumeSendTransfer(transferId.ToString());
     }
 
@@ -805,7 +806,7 @@ public sealed partial class TransferViewModel : ViewModelBase, IDisposable
 
         // まだ SendItemAsync が始まっていない Pending 行（複数選択時の後続）は、
         // service にも _sendCtsByItem にもエントリが無いため、ここで明示的に Cancelled へ遷移させる。
-        // これがないと SendFilesAsync の foreach がそのまま送ってしまう（後続の skip ガードとセットで効く）。
+        // これがないと SendFilesAsync の並列送信（Select + WhenAll）がそのまま送ってしまう（後続の skip ガードとセットで効く）。
         var queued = FindTransfer(transferId);
         if (queued != null && queued.State == TransferState.Pending)
         {
@@ -960,7 +961,7 @@ public sealed partial class TransferViewModel : ViewModelBase, IDisposable
                 PendingApprovals.Remove(pending);
             }
 
-            // 進行中送信は SendOneFileAsync のリトライループが状態を所有する。
+            // 進行中送信は SendItemAsync のリトライループが状態を所有する。
             // service の TransferError でここを終端状態に書き換えるとリトライと競合するのでスキップする。
             if (_sendCtsByItem.ContainsKey(e.TransferId))
                 return;

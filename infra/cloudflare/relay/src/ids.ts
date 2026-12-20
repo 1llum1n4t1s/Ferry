@@ -17,13 +17,6 @@ export function derivePairId(a: string, b: string): string {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
 
-/** 形式が正しく、かつ deviceId が昇順（canonical）の pairId か。 */
-export function isCanonicalPairId(pairId: string): boolean {
-  if (!PAIR_ID_RE.test(pairId)) return false;
-  const [a, b] = pairId.split('_');
-  return a < b;
-}
-
 /** 汎用 salted SHA-256 (pairId/deviceId 共通の DO 名ハッシュ)。 */
 export async function hashPairId(pairId: string, salt: string): Promise<string> {
   const data = new TextEncoder().encode(pairId + '|' + salt);

@@ -7,6 +7,8 @@
 
 import { cleanupExpiredPairingData } from './maintenance';
 import { drainPairingOutbox } from './pairing-outbox';
+import { pairLedgerMode } from './pair-ledger';
+import { jsonResponse } from './http';
 
 export interface Env {
   /** signaling DO (PairDO)。pairId-keyed で offers/answers/endpoints/probes を保持する。 */
@@ -46,7 +48,7 @@ const worker = {
       const failed: string[] = [];
       if (!env.SESSION_HMAC_SECRET) failed.push('SESSION_HMAC_SECRET');
       if (!env.SALT) failed.push('SALT');
-      if (!resolveLedgerMode(env.PAIR_LEDGER_MODE)) failed.push('PAIR_LEDGER_MODE');
+      if (!pairLedgerMode(env)) failed.push('PAIR_LEDGER_MODE');
       // 公開 health を D1/KV の従量 subrequest 増幅器にしない。binding と設定の
       // readiness だけを同期確認し、実アクセス障害は各 route が fail closed で返す。
       if (!env.DB || typeof env.DB.prepare !== 'function') failed.push('D1');
@@ -117,15 +119,3 @@ const worker = {
 };
 
 export default worker;
-
-function resolveLedgerMode(value: string | undefined): 'transition' | 'required' | null {
-  const mode = value ?? 'transition';
-  return mode === 'transition' || mode === 'required' ? mode : null;
-}
-
-function jsonResponse(status: number, body: object): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}

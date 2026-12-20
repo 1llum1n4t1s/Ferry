@@ -31,8 +31,9 @@ cd infra/cloudflare/relay && bun run --bun tsc --noEmit && bun run test
 cd infra/cloudflare/relay && bun run --bun vitest run tests/signaling-ratelimit.test.ts
 cd infra/cloudflare/relay && bun run --bun vitest run -t "rate limit"
 
-# relay Worker の手動デプロイ（通常は main push で deploy-relay.yml が自動配信するので不要）
-cd infra/cloudflare/relay && node ./node_modules/wrangler/bin/wrangler.js deploy
+# relay Worker の手動デプロイ（通常は main push で deploy-relay.yml が自動配信するので不要。
+# 外部サービスを書き換え、CI の配信と重なると衝突するため、利用者の明示依頼がある場合だけ実行する）
+cd infra/cloudflare/relay && bun run deploy
 ```
 
 relayのtestはscript内でBunを指定する。Wranglerのdev/tailはSDK互換性のためNode.jsを明示するので、`bun run dev` / `bun run tail` の外側に `--bun` を付けない。

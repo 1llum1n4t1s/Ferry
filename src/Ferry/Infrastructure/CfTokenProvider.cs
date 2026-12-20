@@ -19,7 +19,7 @@ public sealed class CfTokenProvider : IDisposable
     private readonly bool _ownsHttp;
     private readonly TimeSpan _expiryMargin = TimeSpan.FromMinutes(2);
     private readonly TimeSpan _maxBackoff = TimeSpan.FromMinutes(5);
-    private readonly Random _jitter = new();
+    private readonly Random _jitter = Random.Shared;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _signInSemaphore = new(1, 1);
 

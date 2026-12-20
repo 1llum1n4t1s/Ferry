@@ -37,6 +37,16 @@
    # 一度設定すれば以降のデプロイでも保持される。
    ```
 
+   `SESSION_HMAC_SECRET`（cfToken の署名鍵）も必須で、未設定だと `/health` が 503
+   （`failed:["SESSION_HMAC_SECRET"]`）になる。`secret put` で単独登録せず、値を含む非公開 JSON を
+   `-SecretsFile` でコードと同じ version に upload する
+   （[runbook の手順](../../../docs/operations/runbook.md#session_hmac_secretcftoken-の署名鍵)、[論理フェンスでの切替](#論理フェンスでの切替)）。
+
+   D1（`ferry_ledger`）と KV（`DEVICE_KEY_BINDING`）は `wrangler.toml` に既存の ID が設定済み。
+   アカウントを作り直す場合の作成手順は `wrangler.toml` のコメントに、
+   スキーマ適用（デプロイでは適用されない）は
+   [runbook](../../../docs/operations/runbook.md#d1-スキーマの適用と-rollback) にある。
+
 5. **デプロイ**
 
    PowerShell 7 を使い、公開用 API token と account ID を環境変数へ設定します。
@@ -92,7 +102,7 @@ rollback してはならない。remote schema / import / deploy は別途明示
 既存鍵と違う import は全 INSERT を失敗させ、上書きしない。
 
 ```powershell
-# Bun 1.4.5。既定は --local。作業先は絶対パスで指定する。
+# Bun は package.json の packageManager の版を使う。既定は --local。作業先は絶対パスで指定する。
 bun scripts/import-key-snapshot.mjs --input <snapshot.json> --sha256 <承認済SHA256> --count <件数> --persist-to <作業領域の絶対パス> --writers-frozen --snapshot-approved --snapshot-provenance <取得元・承認者・カットオフ説明>
 # 同じ固定入力を検証し、最後に ready を明示する場合だけ --activate を付ける。
 # 本番運用では --persist-to の代わりに --remote --work-dir <SQL作業領域の絶対パス> を明示する。
@@ -223,4 +233,4 @@ Cloudflare 経由のデータ転送（WebSocket リレー・R2 ペイロード�
 
 ## なぜハッシュ化が必要か
 
-`idFromName(pairId)` に生 pairId を渡すと、Firebase ログや CDP 等で pairId が漏れた瞬間に任意の第三者が同じ DO インスタンスに到達できる。SALT 付き SHA-256 でハッシュ化することで、Worker 側コードを読めない攻撃者は同じ DO ID を計算できない。SALT は Workers Secrets で管理し、ソースコードには出さない。
+`idFromName(pairId)` に生 pairId を渡すと、ログや CDP 等で pairId が漏れた瞬間に任意の第三者が同じ DO インスタンスに到達できる。SALT 付き SHA-256 でハッシュ化することで、Worker 側コードを読めない攻撃者は同じ DO ID を計算できない。SALT は Workers Secrets で管理し、ソースコードには出さない。

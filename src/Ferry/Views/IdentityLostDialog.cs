@@ -117,10 +117,16 @@ public sealed class IdentityLostDialog : Window
         okBtn.Click += (_, _) => dialog.Close();
         DialogChrome.Apply(dialog, root, okBtn);
 
-        return owner != null && owner.IsVisible
+        return ShowAndAwaitClosedAsync(dialog, owner);
+    }
+
+    /// <summary>
+    /// owner が表示中なら <c>ShowDialog</c>、不在・非表示なら modeless で表示し、どちらもダイアログが閉じるまで待つ。
+    /// </summary>
+    internal static Task ShowAndAwaitClosedAsync(Window dialog, Window? owner)
+        => owner != null && owner.IsVisible
             ? dialog.ShowDialog(owner)
             : ShowAndAwaitCloseAsync(dialog);
-    }
 
     /// <summary>
     /// CodeRabbit P0 fix: owner 不在で modeless 表示するときに <see cref="Window.Closed"/> までを await できる

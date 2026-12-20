@@ -12,38 +12,17 @@
  */
 
 import type { Env } from './index';
-import { pairLedgerMode, d1Unavailable, ledgerMisconfigured } from './pair-ledger';
+import { requireRegisteredPair } from './pair-ledger';
 import { hashPairId, PAIR_ID_RE } from './ids';
 import { verifySessionToken } from './auth';
 import { notifyInbox } from './device-routes';
 import { jsonError, readTextBody, rateLimitDenied } from './http';
 
 /** `/sig` から PairDO を起こす前に正式 pairs の存在を確認する。 */
-async function ensurePairRegistered(env: Env, pairId: string): Promise<Response | null> {
-  const mode = pairLedgerMode(env);
-  if (!mode) return ledgerMisconfigured();
+function ensurePairRegistered(env: Env, pairId: string): Promise<Response | null> {
   // transition の旧テスト/旧デプロイで binding がまだ無い場合だけ互換許可する。
   // required は台帳無しで接続を許可すると PairDO 量産が再発するため fail closed。
-  if (!env.DB) {
-    if (mode === 'required') return d1Unavailable();
-    console.log('sig pair ledger unavailable; legacy transition allowed', JSON.stringify({ mode }));
-    return null;
-  }
-
-  try {
-    const row = await env.DB.prepare('SELECT pair_id FROM pairs WHERE pair_id=?')
-      .bind(pairId)
-      .first<{ pair_id: string }>();
-    if (row) return null;
-    if (mode === 'required') {
-      return jsonError(404, 'PAIR_NOT_FOUND', 'pair is not registered');
-    }
-    console.log('sig unregistered pair; legacy transition allowed', JSON.stringify({ mode }));
-    return null;
-  } catch (e) {
-    console.error('sig pair ledger D1 failed', String(e));
-    return d1Unavailable();
-  }
+  return requireRegisteredPair(env, pairId, 'sig', () => jsonError(404, 'PAIR_NOT_FOUND', 'pair is not registered'));
 }
 
 /** ctx.waitUntil だけを使うので最小形で受ける（テストからスタブを渡せる）。 */

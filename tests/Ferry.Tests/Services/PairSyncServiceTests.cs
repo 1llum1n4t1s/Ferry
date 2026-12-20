@@ -27,35 +27,20 @@ public sealed class PairSyncServiceTests
 
     // === 404 連続閾値 ===
 
-    [Fact]
-    public async Task CheckOnceAsync_404を3回連続で受けたらローカル削除する()
+    // NotFound: 404 を 3 回連続で受けたら削除する。
+    // OK: 旧 Firebase REST 由来で、存在しないキーを 200 + "null" で返すケースがある（互換分岐）ので 404 と同じ扱い。
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.OK)]
+    public async Task CheckOnceAsync_404と200_null_bodyは3回連続でローカル削除する(HttpStatusCode status)
     {
         var registry = SubstituteRegistry();
         var svc = CreateServiceFromQueue(registry, [
-            (HttpStatusCode.NotFound, "null"),
-            (HttpStatusCode.NotFound, "null"),
-            (HttpStatusCode.NotFound, "null"),
-            // Codex 第14弾 #1 fix: 削除確定直前に pair を再 fetch する。SSoT が依然不在 (404) なら削除続行。
-            (HttpStatusCode.NotFound, "null"),
-        ]);
-
-        for (int i = 0; i < 3; i++)
-            await svc.CheckOnceAsync(applyGracePeriod: false, TestContext.Current.CancellationToken);
-
-        await registry.Received(1).RemovePeerAsync(PeerId);
-    }
-
-    [Fact]
-    public async Task CheckOnceAsync_200_null_body_も404と同じ扱い()
-    {
-        var registry = SubstituteRegistry();
-        // 旧 Firebase REST 由来で、存在しないキーを 200 + "null" で返すケースがある（互換分岐）
-        var svc = CreateServiceFromQueue(registry, [
-            (HttpStatusCode.OK, "null"),
-            (HttpStatusCode.OK, "null"),
-            (HttpStatusCode.OK, "null"),
-            // Codex 第14弾 #1 fix: 削除確定直前の再 fetch も 200+null (= 不在) なら削除続行。
-            (HttpStatusCode.OK, "null"),
+            (status, "null"),
+            (status, "null"),
+            (status, "null"),
+            // Codex 第14弾 #1 fix: 削除確定直前に pair を再 fetch する。SSoT が依然不在 (404 / 200+null) なら削除続行。
+            (status, "null"),
         ]);
 
         for (int i = 0; i < 3; i++)
@@ -87,36 +72,16 @@ public sealed class PairSyncServiceTests
 
     // === 401/403/5xx は不明扱い ===
 
-    [Fact]
-    public async Task CheckOnceAsync_401はカウンタを進めずローカル削除しない()
+    // 元の 2 件の呼び出し回数（401 は 5 回、500 は 4 回）をそのまま保つ。
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, 5)]
+    [InlineData(HttpStatusCode.InternalServerError, 4)]
+    public async Task CheckOnceAsync_401と500はカウンタを進めずローカル削除しない(HttpStatusCode status, int calls)
     {
         var registry = SubstituteRegistry();
-        var svc = CreateServiceFromQueue(registry, [
-            (HttpStatusCode.Unauthorized, ""),
-            (HttpStatusCode.Unauthorized, ""),
-            (HttpStatusCode.Unauthorized, ""),
-            (HttpStatusCode.Unauthorized, ""),
-            (HttpStatusCode.Unauthorized, ""),
-        ]);
+        var svc = CreateServiceFromQueue(registry, Enumerable.Repeat((status, ""), calls).ToArray());
 
-        for (int i = 0; i < 5; i++)
-            await svc.CheckOnceAsync(applyGracePeriod: false, TestContext.Current.CancellationToken);
-
-        await registry.DidNotReceive().RemovePeerAsync(Arg.Any<string>());
-    }
-
-    [Fact]
-    public async Task CheckOnceAsync_500はカウンタを進めずローカル削除しない()
-    {
-        var registry = SubstituteRegistry();
-        var svc = CreateServiceFromQueue(registry, [
-            (HttpStatusCode.InternalServerError, ""),
-            (HttpStatusCode.InternalServerError, ""),
-            (HttpStatusCode.InternalServerError, ""),
-            (HttpStatusCode.InternalServerError, ""),
-        ]);
-
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < calls; i++)
             await svc.CheckOnceAsync(applyGracePeriod: false, TestContext.Current.CancellationToken);
 
         await registry.DidNotReceive().RemovePeerAsync(Arg.Any<string>());

@@ -1,5 +1,6 @@
 using Ferry.Infrastructure;
 using Ferry.Services;
+using Ferry.Tests.TestSupport;
 using NSubstitute;
 
 namespace Ferry.Tests.Services;
@@ -22,13 +23,7 @@ public class ConnectionServiceInFlightJoinTests
     private static int OfferSendCount(ISignalingService sig) =>
         sig.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(ISignalingService.SendSdpOfferAsync));
 
-    private static async Task WaitUntilAsync(Func<bool> cond, int timeoutMs = 5000)
-    {
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (!cond() && sw.ElapsedMilliseconds < timeoutMs)
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-        Assert.True(cond());
-    }
+    private static Task WaitUntilAsync(Func<bool> cond, int timeoutMs = 5000) => TestWait.UntilAsync(cond, timeoutMs);
 
     [Fact]
     public async Task 確立途中の接続がある間は送信起点の再接続がofferを再送しない()

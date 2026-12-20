@@ -315,6 +315,12 @@ public class TransferServiceCompletionTests
             return Sender.SendFileAsync(path, requestedTransferId: Id, peerId: "receiver", ct: TestContext.Current.CancellationToken);
         }
 
-        public void Dispose() { Sender.Dispose(); Receiver.Dispose(); }
+        public void Dispose()
+        {
+            Sender.Dispose();
+            Receiver.Dispose();
+            // 自分で作った Guid 付きの一時フォルダーだけを消す（中にリンクは作られない）。
+            try { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); } catch { }
+        }
     }
 }

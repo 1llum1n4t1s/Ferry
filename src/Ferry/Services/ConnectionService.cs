@@ -19,7 +19,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     /// <summary>TCP 直接接続のタイムアウト（秒）。</summary>
     private const int TcpConnectTimeoutSeconds = 5;
     /// <summary>v1.0.38 review fix v10: probe 側全体タイムアウト。
-    /// listener の WaitForSdpAsync(5s) + HandleProbeOfferAsync の TCP connect(5s) + シグナリングへの answer 書込みを
+    /// listener のノック起床 + HandleProbeOfferAsync の TCP connect(5s) + シグナリングへの answer 書込みを
     /// カバーできる長さに設定 (旧 TcpConnectTimeoutSeconds+2=7s では answer 間に合わず Unknown 連発)。</summary>
     private const int ProbeOverallTimeoutSeconds = 15;
 
@@ -138,16 +138,15 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     private ITransport? _transport;
     private string? _currentPairId;
 
-    // === 複数ペア同時接続対応 Stage 3a: ConnectionSession 集約の土台（シャドウ運用） ===
+    // === 複数ペア同時接続対応: ConnectionSession（接続中ペアごとの権威） ===
     //
     // 接続中ペアごとに ITransport / ISignalingService / pairId / Route / State / SecureChannel /
-    // CTS / ロック等をまとめる入れ物。Stage 3b で単数フィールドの参照を Session 経由に置換し、
-    // Stage 3c で AttachTransportEvents / OnChannelClosed を per-peer 化、Stage 4 で _connectGate /
-    // _connectCts / _listeningCts も per-peer 化する（並行接続解禁）。
+    // CTS / ロック等をまとめる入れ物。接続フローは当該 peer の Session を直接更新し、
+    // ConnectedPeers / RouteOf / ListeningPeerIds 等の集合 API は _sessions から射影する。
     //
-    // 現状(Stage 3a)は『単数フィールドの内容を Session に複製してミラーする』シャドウ運用で、
-    // ConnectedPeers / RouteOf 等の集合 API だけ _sessions 経由に切り替える（外部公開面の整合性を先行）。
-    // 接続フロー本体は単数フィールドを参照し続けるので挙動不変。Stage 3b で参照ごと置換する。
+    // 単数の State / ConnectedPeer / Route / StateChanged（と _transport / _currentPairId）は、
+    // VM と TransferService が今も使う後方互換の「最後のイベントの投影（primary alias）」であって
+    // Session のミラー元ではない。単数フィールドを理由に別 peer の Session へ書き込んではならない。
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ConnectionSession> _sessions = new(StringComparer.Ordinal);
 
     // 複数ペア同時接続対応 Stage 4: 旧 _listeningCts / _listeningTask は Session に移管した
@@ -176,8 +175,9 @@ public sealed class ConnectionService : IConnectionService, IDisposable
 
     /// <summary>
     /// v1.0.38 review fix: 現在 StartListeningForConnection で監視中のピア ID。
-    /// ProbeRouteAsync 終了時にこの値を使って着信監視を再開する。
-    /// ConnectedPeer?.SessionId は接続成立後にしか入らないため復元用には使えない。
+    /// 最後に <see cref="StartListeningForConnection"/> を呼んだ peer の互換シムで、
+    /// <see cref="CurrentListeningPeerId"/> としての公開用にだけ使う（Session への複製や監視再開には使わない。
+    /// 監視中 peer の集合は <see cref="ListeningPeerIds"/> が _sessions から返す）。
     /// </summary>
     private string? _currentListeningPeerId;
 
@@ -226,7 +226,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     public PeerInfo? ConnectedPeer { get; private set; }
     public ConnectionRoute Route { get; private set; } = ConnectionRoute.Unknown;
 
-    /// <summary>複数ペア同時接続対応 Stage 3a: 接続中ペア集合。<see cref="_sessions"/> 経由で射影する。
+    /// <summary>複数ペア同時接続対応: 接続中ペア集合。<see cref="_sessions"/> 経由で射影する。
     /// Connected 状態の Session のみ ConnectedPeer 付きで返す（State!=Connected の Session は
     /// 接続フロー中なので外向きには表に出さない）。</summary>
     public System.Collections.Generic.IReadOnlyDictionary<string, PeerInfo> ConnectedPeers
@@ -248,7 +248,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     private static readonly System.Collections.Generic.IReadOnlyDictionary<string, PeerInfo> _emptyConnectedPeers
         = new System.Collections.Generic.Dictionary<string, PeerInfo>(0);
 
-    /// <summary>複数ペア同時接続対応 Stage 3a: 指定 peer の Route を返す。
+    /// <summary>複数ペア同時接続対応: 指定 peer の Route を返す。
     /// <see cref="_sessions"/> から該当 Session を引いて Route を返す。
     /// 未接続/未知 peer は <see cref="ConnectionRoute.Unknown"/>。
     /// Stage 4 で並行接続が解禁されたら、フロー制御等が transferId→peerId→RouteOf で読む。</summary>
@@ -466,8 +466,8 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                 // verify 指摘 (第5弾 minor): 両 PUT が transient 失敗かつ相手側責任者 PC も書き損ねた場合、
                 // この peer は PairsSsotObserved=false のまま peers.json に goblin peer として残り続ける
                 // (削除延期 + SSoT も無い)。次起動時 PairSync 初回 check で SSoT 見えれば true 化される
-                // (line 137-142) ので恒久 stuck ではないが、当該書込失敗は line 1784/1813 で Warning
-                // ログが出るため運用者は気付ける。将来は UI に "ペア同期失敗" 警告を出す案件 (Phase B-2)。
+                // (PairSyncService の初回チェック) ので恒久 stuck ではないが、当該書込失敗は
+                // WritePairRecordWithFallback で Warning ログが出るため運用者は気付ける。将来は UI に "ペア同期失敗" 警告を出す案件 (Phase B-2)。
                 PairsSsotObserved = false,
             };
 
@@ -567,7 +567,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         var cts = new CancellationTokenSource();
         session.ListeningCts = cts;
         _currentListeningPeerId = peerId;  // 互換シム（旧 UI コードが単数値を読むケース向け）
-        SyncShadowSession();
         Util.Logger.Log($"着信接続監視開始: peer={Util.Logger.MaskDeviceId(peerId)}");
         // rere PR#8 #F2: タスクを保持して role調停フォールバック時に Cancel 後の完了 await を可能にする。
         session.ListeningTask = ListenForIncomingConnectionAsync(peerId, cts.Token);
@@ -581,7 +580,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         foreach (var kvp in _sessions)
             StopSessionListener(kvp.Value);
         _currentListeningPeerId = null;
-        SyncShadowSession();
     }
 
     /// <summary>Stage 4: 指定 peer の listener だけを停止する。他 peer の listener は維持する。</summary>
@@ -595,7 +593,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         }
         if (string.Equals(_currentListeningPeerId, peerId, StringComparison.Ordinal))
             _currentListeningPeerId = null;
-        SyncShadowSession();
     }
 
     /// <summary>Stage 4: 1 Session の listener を Cancel/Dispose する（共通ヘルパー）。</summary>
@@ -656,10 +653,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     }
 
     /// <summary>
-    /// バックグラウンドで Offer（接続情報）をポーリングし、
-    /// 検知したら TCP 接続 / UDP ホールパンチを確立する。
-    /// </summary>
-    /// <summary>
     /// 着信 listener の安全網ポーリング間隔を決める。
     ///
     /// ノック（inbox WS push）が主検知経路なので、WS が生きている間は <see cref="IdleListenPollMs"/>(120s)。
@@ -687,13 +680,17 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             : IdleListenPollNoInboxSustainedMs;
     }
 
+    /// <summary>
+    /// バックグラウンドで Offer（接続情報）を待ち受け（接続ノックで起床し、低頻度の安全網ポーリングも併用）、
+    /// 検知したら TCP 接続 / UDP ホールパンチを確立する。
+    /// </summary>
     private async Task ListenForIncomingConnectionAsync(string peerId, CancellationToken ct)
     {
         var pairId = Util.PairId.Generate(_deviceId, peerId);
         Util.Logger.Log($"着信接続ポーリング開始: pairId={Util.Logger.MaskPairId(pairId)}");
 
-        // Stage 4: per-Session の Connecting 所有権を扱う。Session は StartListeningForConnection が
-        // 既に GetOrAdd 済みなので TryGet で十分（呼び出し直後の race も無い）。
+        // Stage 4: per-Session の Connecting 所有権を扱う。Session は通常 StartListeningForConnection が
+        // 既に作成済みだが、GetOrAdd なので未作成でも生成する（Session の取得先は常にここ 1 本）。
         var session = _sessions.GetOrAdd(peerId, id => new ConnectionSession(id));
 
         var minCreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -905,9 +902,13 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                 // Stage 4: per-Session の ConnectingByListener / State を見る（別 peer の状態に左右されない）。
                 if (processingOffer && session.State == PeerState.Connecting && session.ConnectingByListener)
                 {
-                    DetachTransportEvents(peerId, session.Transport); // Stage 3b: per-peer detach
-                    session.Transport?.Dispose();
+                    // DetachTransportEvents は session.Transport を null にするので、破棄対象は先にローカルへ退避する。
+                    var abandoned = session.Transport;
+                    DetachTransportEvents(peerId, abandoned); // Stage 3b: per-peer detach
+                    try { abandoned?.Dispose(); } catch { /* 既に Dispose 済み等 */ }
                     session.Transport = null;
+                    // 単数 alias がこの transport を指していたら外す（破棄済みの参照を残さない）。
+                    if (abandoned != null && ReferenceEquals(_transport, abandoned)) _transport = null;
                     session.State = PeerState.Disconnected;
                     // 単数 alias がこの session の transport を指していたら同期する。
                     if (State == PeerState.Connecting) SetState(PeerState.Disconnected);
@@ -1072,65 +1073,11 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             // (両者 offerer になり相手の answer を待ち続けてデッドロック → 接続失敗) を緩和する。
             // schema 不変・既存 answerer 経路の再利用・最悪でも現状維持(回帰なし)。鮮度ゲートで過去の
             // 放置 offer による誤譲歩を防ぐ。完全な同時ウィンドウ解消は per-role offer node 化が必要(設計課題)。
-            if (string.CompareOrdinal(_deviceId, peerId) > 0)
-            {
-                using var peekSig = NewSignaling();
-                long? createdAt = null;
-                // rere PR#8 #F6: OperationCanceledException は握り潰さず伝播させる (cancel 要求中は offer を
-                // 送らず即中断するため)。それ以外の peek 失敗は「相手 offer 不明」として通常 offerer 経路へ。
-                try { createdAt = await peekSig.TryReadOfferCreatedAtAsync(pairId, peerId, linked); }
-                catch (Exception ex) when (ex is not OperationCanceledException) { }
-                var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                // rere PR#8 #F7: 未来日付 offer (ageMs<0) を「新鮮」と誤判定して譲歩しないよう、
-                // 0 <= ageMs < RoleDeferFreshnessMs の正当な鮮度窓のみ譲歩対象とする (時計ずれ/細工対策)。
-                var ageMs = createdAt.HasValue ? nowMs - createdAt.Value : long.MinValue;
-                if (createdAt.HasValue && ageMs >= 0 && ageMs < RoleDeferFreshnessMs)
-                {
-                    string? peekJson = null;
-                    try { peekJson = await peekSig.TryReadOfferOnceAsync(pairId, peerId, ct: linked); }
-                    catch (Exception ex) when (ex is not OperationCanceledException) { }
-                    var peekOffer = peekJson == null ? null : DeserializeConnectionInfo(peekJson);
-                    if (peekOffer != null && peekOffer.From == peerId)
-                    {
-                        Util.Logger.Log(
-                            $"role調停: ペア相手 ({Util.Logger.MaskDeviceId(peerId)}) が既に offer 済み → " +
-                            $"answerer に委譲し offer 送信を見送る (pairId={Util.Logger.MaskPairId(pairId)})");
-                        StartListeningForConnection(peerId);  // listener が peer の offer を answer し State=Connected へ
-                        // rere PR#8 #F2: 通常経路は SetState(Connected) 後にのみ return するのに対し、旧コードは
-                        // listener 起動直後に return していた。listener が確立に失敗すると呼び出し側は「成功」と誤認し、
-                        // State が Connected にならないまま例外も出ず *サイレント未接続* になる。listener が実際に
-                        // Connected を確立するまで待ち、確立すれば委譲成功で return。時間内に確立できなければ
-                        // 下の通常 offerer 経路へフォールバックして自分でも接続を試みる (#D-003 で同時 offer は安全)。
-                        // Stage 4: peerId 指定の per-session 版を使う（他 peer の listener 状態と混同しない）。
-                        if (await WaitForListenerConnectedAsync(peerId, RoleDeferListenTimeoutSeconds * 1000, linked))
-                            return;  // 委譲成功。finally で gate 解放
-                        // rere PR#8 #F2 verify: timeout フォールバック前に listener を *完了まで* 畳む。
-                        // StopListeningForConnection は Cancel するだけでタスク完了を待たない (listener はループ型で
-                        // 失敗時も再ポーリングを続ける) ため、待たずに下流の _transport?.Dispose() へ進むと、listener が
-                        // ちょうど確立した transport をサイレント破壊する競合窓が残る。Cancel → タスク完了 await →
-                        // 最終 State 確認 の順で窓を塞ぐ (listener は _connectGate を取らないので await で deadlock しない)。
-                        // 複数ペア同時接続対応 Stage 4: listener タスクは Session に持つ。当該 peer の listener
-                        // だけ取り出して畳む（他 peer の listener は触らない）。
-                        Task? listenerTask = null;
-                        if (_sessions.TryGetValue(peerId, out var listenerSession))
-                            listenerTask = listenerSession.ListeningTask;
-                        StopListeningForConnection(peerId);
-                        if (listenerTask != null)
-                        {
-                            try { await listenerTask.WaitAsync(TimeSpan.FromSeconds(6)); }
-                            catch { /* listener の faulted/timeout は無視。最終 State で接続成否を判断する */ }
-                        }
-                        // listener が止まる直前に接続を確立していたら尊重し、確立済み transport を壊さない。
-                        // Stage 4: per-Session の State で当該 peer の接続有無だけを判定する（別 peer の状態に依存しない）。
-                        if (session.State == PeerState.Connected)
-                            return;
-                        Util.Logger.Log(
-                            $"role調停: 委譲先 listener が {RoleDeferListenTimeoutSeconds}s 以内に接続確立せず → " +
-                            $"通常 offerer 経路へフォールバック (pairId={Util.Logger.MaskPairId(pairId)})", Util.LogLevel.Warning);
-                        // listener は上で停止・完了済み。以降の処理が offerer として再試行する。
-                    }
-                }
-            }
+            // 委譲が成立（listener が接続を確立済み）なら、このまま return する（finally で gate 解放）。
+            // token は ct ではなく linked を渡す（次の接続要求の ConnectCts.Cancel() で peek と待機が止まるように）。
+            if (string.CompareOrdinal(_deviceId, peerId) > 0
+                && await TryDeferToPeerOfferAsync(session, peerId, pairId, linked))
+                return;
 
             // Stage 4: per-Session の所有権を立てる（global ConnectingByListener フラグは撤去）。
             session.ConnectingByListener = false;
@@ -1150,10 +1097,12 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             session.Signaling = sessionSig;
 
             // Stage 3b: peerId 指定で detach（古い transport が他 Session のものなら無視されるため安全）。
-            DetachTransportEvents(peerId, session.Transport);
-            session.Transport?.Dispose();
+            // 単数 alias が旧 transport を指していたら、Dispose 済みの参照を残さないよう外す（外す判定は破棄前の参照で行う）。
+            var staleTransport = session.Transport;
+            DetachTransportEvents(peerId, staleTransport);
+            staleTransport?.Dispose();
             session.Transport = null;
-            if (ReferenceEquals(_transport, session.Transport)) _transport = null;
+            if (staleTransport != null && ReferenceEquals(_transport, staleTransport)) _transport = null;
 
             // rere #D-001(b): transport を attach する前に暗号チャネルを用意（先着 Hello の取りこぼし防止）。
             CreateSecureChannel(peerId);
@@ -1208,10 +1157,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
                 // TCP 接続成功（LAN 内）
                 Util.Logger.Log("TCP 直接接続成功");
                 connected = true;
-                // Stage 4: session.Transport を権威に、_transport は primary alias として最新の接続に追随。
-                session.Transport = tcpTransport;
-                _transport = tcpTransport;
-                AttachTransportEvents(peerId, tcpTransport); // Stage 3b: per-peer attach
+                InstallSessionTransport(session, peerId, tcpTransport);
 
                 // Answer ポーリングも完了を待つ（確認応答）。WaitForSdpAsync は内部例外を握りつぶして
                 // 無限ポーリングするため、受信側の answer 書き込みが失敗すると TCP 確立済みなのに
@@ -1353,15 +1299,18 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             // Stage 4: per-Session の Connecting だけ巻き戻す（別 peer の State は触らない）。
             if (session.State == PeerState.Connecting)
             {
-                DetachTransportEvents(peerId, session.Transport);
-                session.Transport?.Dispose();
+                // DetachTransportEvents は session.Transport を null にするので、破棄対象は先にローカルへ退避する。
+                var abandoned = session.Transport;
+                DetachTransportEvents(peerId, abandoned);
+                try { abandoned?.Dispose(); } catch { /* 既に Dispose 済み等 */ }
                 session.Transport = null;
+                // 単数 alias がこの transport を指していたら外す（破棄済みの参照を残さない）。
+                if (abandoned != null && ReferenceEquals(_transport, abandoned)) _transport = null;
                 session.State = PeerState.Disconnected;
-                if (ReferenceEquals(_transport, null) || _transport == null)
-                {
-                    // 単数 alias がこの session を指していたケース。単数 State も Disconnected へ戻す。
-                    if (State == PeerState.Connecting) SetState(PeerState.Disconnected);
-                }
+                // 単数 alias が空になったとき（この試行が primary だった / primary が無かった）だけ、投影 State も
+                // Disconnected へ戻す。別 peer が primary として接続済みなら（_transport が非 null）投影は触らない。
+                if (_transport == null && State == PeerState.Connecting)
+                    SetState(PeerState.Disconnected);
             }
             Util.Logger.Log("接続試行がキャンセルされました（ユーザー操作または新しい接続要求）");
             throw;
@@ -1384,15 +1333,72 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     }
 
     /// <summary>
-    /// rere PR#8 #F2 / Stage 4: role調停で listener に委譲した後、当該 peer の listener が実際に接続を確立
-    /// (session.State=Connected) するまで最大 <paramref name="timeoutMs"/> 待つ。Connected になれば true、
-    /// listener が一度 Connecting へ進んだ後に失敗 (Disconnected/Error) すれば false を返して即フォールバックさせる。
-    /// timeout でも false。
-    /// listener ループは ConnectGate を取らず背景で独立に State を進めるため、gate を保持したまま待っても deadlock しない。
-    /// ct (新規接続要求/Disconnect) 発火時は OCE を伝播させ上位の後始末に委ねる。
-    /// Stage 4: 旧版は単数 <c>State</c> を読んでいたため、別 peer の connect が並走すると挙動が混線していた。
-    /// per-Session の <see cref="ConnectionSession.State"/> を読むことで当該 peer の listener 進捗だけを観測する。
+    /// rere #D-003 の role調停（譲歩側 = deviceId が大きい側だけが呼ぶ）。ペア相手由来の新しい offer が既に出ていれば
+    /// 自分の offer を送らず、着信監視 (answerer 経路) に委譲する。委譲先が接続を確立すれば true（呼び出し側は
+    /// 何もせず return する）。委譲しない / 時間内に確立できなかった場合は false（通常 offerer 経路へ進む）。
+    /// OperationCanceledException は握り潰さず呼び出し元へ伝播させる（<paramref name="linked"/> の発火で即中断）。
     /// </summary>
+    private async Task<bool> TryDeferToPeerOfferAsync(ConnectionSession session, string peerId, string pairId, CancellationToken linked)
+    {
+        using var peekSig = NewSignaling();
+        long? createdAt = null;
+        // rere PR#8 #F6: OperationCanceledException は握り潰さず伝播させる (cancel 要求中は offer を
+        // 送らず即中断するため)。それ以外の peek 失敗は「相手 offer 不明」として通常 offerer 経路へ。
+        try { createdAt = await peekSig.TryReadOfferCreatedAtAsync(pairId, peerId, linked); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // rere PR#8 #F7: 未来日付 offer (ageMs<0) を「新鮮」と誤判定して譲歩しないよう、
+        // 0 <= ageMs < RoleDeferFreshnessMs の正当な鮮度窓のみ譲歩対象とする (時計ずれ/細工対策)。
+        var ageMs = createdAt.HasValue ? nowMs - createdAt.Value : long.MinValue;
+        if (createdAt.HasValue && ageMs >= 0 && ageMs < RoleDeferFreshnessMs)
+        {
+            string? peekJson = null;
+            try { peekJson = await peekSig.TryReadOfferOnceAsync(pairId, peerId, ct: linked); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+            var peekOffer = peekJson == null ? null : DeserializeConnectionInfo(peekJson);
+            if (peekOffer != null && peekOffer.From == peerId)
+            {
+                Util.Logger.Log(
+                    $"role調停: ペア相手 ({Util.Logger.MaskDeviceId(peerId)}) が既に offer 済み → " +
+                    $"answerer に委譲し offer 送信を見送る (pairId={Util.Logger.MaskPairId(pairId)})");
+                StartListeningForConnection(peerId);  // listener が peer の offer を answer し State=Connected へ
+                // rere PR#8 #F2: 通常経路は SetState(Connected) 後にのみ return するのに対し、旧コードは
+                // listener 起動直後に return していた。listener が確立に失敗すると呼び出し側は「成功」と誤認し、
+                // State が Connected にならないまま例外も出ず *サイレント未接続* になる。listener が実際に
+                // Connected を確立するまで待ち、確立すれば委譲成功で return。時間内に確立できなければ
+                // 下の通常 offerer 経路へフォールバックして自分でも接続を試みる (#D-003 で同時 offer は安全)。
+                // Stage 4: peerId 指定の per-session 版を使う（他 peer の listener 状態と混同しない）。
+                if (await WaitForListenerConnectedAsync(peerId, RoleDeferListenTimeoutSeconds * 1000, linked))
+                    return true;  // 委譲成功。呼び出し側が return し、finally で gate 解放
+                // rere PR#8 #F2 verify: timeout フォールバック前に listener を *完了まで* 畳む。
+                // StopListeningForConnection は Cancel するだけでタスク完了を待たない (listener はループ型で
+                // 失敗時も再ポーリングを続ける) ため、待たずに下流の _transport?.Dispose() へ進むと、listener が
+                // ちょうど確立した transport をサイレント破壊する競合窓が残る。Cancel → タスク完了 await →
+                // 最終 State 確認 の順で窓を塞ぐ (listener は _connectGate を取らないので await で deadlock しない)。
+                // 複数ペア同時接続対応 Stage 4: listener タスクは Session に持つ。当該 peer の listener
+                // だけ取り出して畳む（他 peer の listener は触らない）。
+                Task? listenerTask = null;
+                if (_sessions.TryGetValue(peerId, out var listenerSession))
+                    listenerTask = listenerSession.ListeningTask;
+                StopListeningForConnection(peerId);
+                if (listenerTask != null)
+                {
+                    try { await listenerTask.WaitAsync(TimeSpan.FromSeconds(6)); }
+                    catch { /* listener の faulted/timeout は無視。最終 State で接続成否を判断する */ }
+                }
+                // listener が止まる直前に接続を確立していたら尊重し、確立済み transport を壊さない。
+                // Stage 4: per-Session の State で当該 peer の接続有無だけを判定する（別 peer の状態に依存しない）。
+                if (session.State == PeerState.Connected)
+                    return true;
+                Util.Logger.Log(
+                    $"role調停: 委譲先 listener が {RoleDeferListenTimeoutSeconds}s 以内に接続確立せず → " +
+                    $"通常 offerer 経路へフォールバック (pairId={Util.Logger.MaskPairId(pairId)})", Util.LogLevel.Warning);
+                // listener は上で停止・完了済み。以降の処理が offerer として再試行する。
+            }
+        }
+        return false;
+    }
+
     /// <summary>
     /// 指定 Session が <see cref="PeerState.Connecting"/> を抜ける（確立 or 失敗が確定する）まで最大
     /// <paramref name="timeoutMs"/> 待ち、そのときの状態を返す。timeout した場合は最後に観測した状態
@@ -1414,6 +1420,16 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         return session.State;
     }
 
+    /// <summary>
+    /// rere PR#8 #F2 / Stage 4: role調停で listener に委譲した後、当該 peer の listener が実際に接続を確立
+    /// (session.State=Connected) するまで最大 <paramref name="timeoutMs"/> 待つ。Connected になれば true、
+    /// listener が一度 Connecting へ進んだ後に失敗 (Disconnected/Error) すれば false を返して即フォールバックさせる。
+    /// timeout でも false。
+    /// listener ループは ConnectGate を取らず背景で独立に State を進めるため、gate を保持したまま待っても deadlock しない。
+    /// ct (新規接続要求/Disconnect) 発火時は OCE を伝播させ上位の後始末に委ねる。
+    /// Stage 4: 旧版は単数 <c>State</c> を読んでいたため、別 peer の connect が並走すると挙動が混線していた。
+    /// per-Session の <see cref="ConnectionSession.State"/> を読むことで当該 peer の listener 進捗だけを観測する。
+    /// </summary>
     private async Task<bool> WaitForListenerConnectedAsync(string peerId, int timeoutMs, CancellationToken ct)
     {
         const int PollMs = 200;
@@ -1438,22 +1454,31 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     /// 軽量プローブで経路だけ判定する（データチャンネルは確立せず即切断）。
     /// メインの <see cref="_signaling"/> / <see cref="_transport"/> / <see cref="State"/> には触らず、
     /// 一時的な signaling (NewSignaling()) と transport を使う。着信監視 (StartListeningForConnection) は
-    /// Probe 中だけ停止して、競合を避ける。
+    /// Probe 中も止めない（自分の probe offer は From=_deviceId で自己 offer として無視されるので競合しない）。
+    /// いずれかの peer が接続中 / 接続試行中のときは、競合を避けて経路を測らずにスキップする。
     /// 実試行は TCP のみで、TCP 失敗時は STUN/UDP 経由と推定する（実際の転送で確定する）。
     /// </summary>
     public async Task<ConnectionRoute> ProbeRouteAsync(string peerId, CancellationToken ct = default)
     {
-        // v1.0.38 review fix #5: 既に同じピアと通常接続中 / 接続試行中なら現 Route を返す。
-        // 他のピアに接続中の場合は他ピアの Route が混入するので Unknown を返してスキップ。
-        if (State is PeerState.Connecting or PeerState.Connected)
+        // v1.0.38 review fix #5: 既に同じピアと通常接続中 / 接続試行中なら、その Session の現 Route を返す。
+        // 他のピアが接続中 / 接続試行中なら Unknown を返してスキップする。
+        // 判定は単数の State / ConnectedPeer（最後のイベントの投影）ではなく、per-peer の Session で行う。
+        if (_sessions.TryGetValue(peerId, out var ownSession)
+            && ownSession.State is PeerState.Connecting or PeerState.Connected)
         {
-            if (ConnectedPeer?.SessionId == peerId)
+            // 確立前（Connecting）の session.Route は前回接続の値や、ホールパンチ成功前に据え付けた UDP の暫定値を
+            // 含みうるので返さない。確立済み（Connected）のときだけ現 Route を返す。
+            var ownRoute = ownSession.State == PeerState.Connected ? ownSession.Route : ConnectionRoute.Unknown;
+            Util.Logger.Log($"Probe スキップ: 同じピアに接続中 → 現 Route={ownRoute} を返す");
+            return ownRoute;
+        }
+        foreach (var kvp in _sessions)
+        {
+            if (kvp.Value.State is PeerState.Connecting or PeerState.Connected)
             {
-                Util.Logger.Log($"Probe スキップ: 同じピアに接続中 → 現 Route={Route} を返す");
-                return Route;
+                Util.Logger.Log($"Probe スキップ: 別のピアに接続中 (current={Util.Logger.MaskDeviceId(kvp.Key)}, probe={Util.Logger.MaskDeviceId(peerId)})");
+                return ConnectionRoute.Unknown;
             }
-            Util.Logger.Log($"Probe スキップ: 別のピアに接続中 (current={Util.Logger.MaskDeviceId(ConnectedPeer?.SessionId)}, probe={Util.Logger.MaskDeviceId(peerId)})");
-            return ConnectionRoute.Unknown;
         }
 
         Util.Logger.Log($"経路 Probe 開始: peer={Util.Logger.MaskDeviceId(peerId)}");
@@ -1465,7 +1490,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
 
         ISignalingService? probeSig = null;
         TcpDirectTransport? tcpTransport = null;
-        UdpHolePunchTransport? udpTransport = null;
         var pairId = Util.PairId.Generate(_deviceId, peerId);
 
         // v1.0.38 review fix v12: 自分の probe を識別する nonce。bidirectional 同時 probe で
@@ -1510,12 +1534,13 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             // ② TCP accept + probe answer ポーリングを同時待機
             //   UDP ホールパンチ probe は撤去 (TCP 失敗時は StunAssisted 推定)
             // v1.0.38 review fix v10: タイムアウトを listener の最悪ケースに合わせて延長。
-            //   listener 側 polling iteration 内訳 (worst case):
-            //     - WaitForSdpAsync(offer, 5s) で待機中に probe offer 到着 → 5s 後 next iter
-            //     - TryReadProbeOfferAsync で検出 (即時)
+            //   listener 側の処理内訳 (worst case):
+            //     - probe offer の書込みでも relay が接続ノックを push するので、listener はノックで即時に起床して
+            //       ReadProbeOffersAsync で検出する (ノックが届かない場合だけ安全網ポーリングの周回待ちになり、
+            //       この時間内に間に合わず Unknown になりうる。安全網の間隔は ResolveIdleListenPollMs を参照)
             //     - HandleProbeOfferAsync の TCP connect 5s (TcpConnectTimeoutSeconds)
             //     - probeSig.SendProbeAnswerAsync (シグナリングへの write 1-2s)
-            //   合計 ~13s なので 15s に設定 (旧 7s では非 LAN ピアで answer が間に合わずに Unknown)
+            //   ノック経路なら合計 ~7s。余裕を見て 15s に設定 (旧 7s では非 LAN ピアで answer が間に合わずに Unknown)
             using var stageCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             stageCts.CancelAfter(TimeSpan.FromSeconds(ProbeOverallTimeoutSeconds));
             var tcpAcceptTask = tcpTransport.AcceptAsync(stageCts.Token);
@@ -1602,7 +1627,6 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         {
             // 確立した transport は全て即切断（データチャンネルは使わない）
             try { tcpTransport?.Close(); tcpTransport?.Dispose(); } catch { }
-            try { udpTransport?.Close(); udpTransport?.Dispose(); } catch { }
 
             // v1.0.38 review fix v14: 自分の per-nonce probe ノードを即時 cleanup する。
             // 旧 v7 は単一スロットだったので「live signaling を壊さないため省略」していたが、
@@ -1871,16 +1895,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
 
             await tcpTransport.ConnectAsync(ips, port, connectCts.Token);
 
-            // Stage 4: 当該 Session 内の旧 transport だけ detach/Dispose する（別 peer の transport を巻き込まない）。
-            var prev = session.Transport;
-            if (prev != null && !ReferenceEquals(prev, tcpTransport))
-            {
-                DetachTransportEvents(peerId, prev);
-                prev.Dispose();
-            }
-            session.Transport = tcpTransport;
-            _transport = tcpTransport;  // 単数は primary alias
-            AttachTransportEvents(peerId, tcpTransport);
+            InstallSessionTransport(session, peerId, tcpTransport);
             return true;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -1940,16 +1955,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             // (FileMeta/SecureHello)を取りこぼさない。確立前に届く DATA は HandleData の !IsConnected ガードで
             // ドロップされ送信側の再送に委ねられる。UDP 失敗時は attach 済み udpTransport が残るが、次経路
             // 接続失敗時は DiscardFailedTransport（DetachTransportEvents+Dispose）で確実に掃除される。
-            // Stage 4: 当該 Session 内の旧 transport だけ畳む（別 peer の transport を巻き込まない）。
-            var prev = session.Transport;
-            if (prev != null && !ReferenceEquals(prev, udpTransport))
-            {
-                DetachTransportEvents(peerId, prev);
-                prev.Dispose();
-            }
-            session.Transport = udpTransport;
-            _transport = udpTransport;  // 単数は primary alias
-            AttachTransportEvents(peerId, udpTransport);
+            InstallSessionTransport(session, peerId, udpTransport);
             await udpTransport.HolePunchAsync(parts[0], remotePort, punchCts.Token);
             return true;
         }
@@ -2048,16 +2054,7 @@ public sealed class ConnectionService : IConnectionService, IDisposable
 
             // attach を HolePunchAsync の前に行う（理由は Offer 側と同じ。SetConnected〜attach の窓に届く
             // 最初のアプリデータを取りこぼさない。確立前 DATA は HandleData の !IsConnected ガードでドロップ）。
-            // Stage 4: 当該 Session 内の旧 transport だけ畳む。
-            var prev = session.Transport;
-            if (prev != null && !ReferenceEquals(prev, udpTransport))
-            {
-                DetachTransportEvents(peerId, prev);
-                prev.Dispose();
-            }
-            session.Transport = udpTransport;
-            _transport = udpTransport;  // 単数は primary alias
-            AttachTransportEvents(peerId, udpTransport);
+            InstallSessionTransport(session, peerId, udpTransport);
             await udpTransport.HolePunchAsync(offer.ExternalIp!, offer.ExternalPort, punchCts.Token);
             return true;
         }
@@ -2094,6 +2091,25 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     // 古い transport から漂着したイベントを無視する（Stage 4 で並列接続が解禁されたとき、別 peer の
     // OnChannelClosed が手元の Session を踏み潰さないための防御）。
 
+    /// <summary>
+    /// 確立した transport を当該 peer の Session に据え付ける（TCP / UDP の 4 経路共通）。
+    /// 旧 transport があれば、先にイベントを外してから Dispose する。順序が逆だと、旧 transport の
+    /// ChannelClosed が新しい transport を持つ Session へ波及して接続を切断扱いにしてしまう。
+    /// 単数 <see cref="_transport"/> は「最後に据え付けた接続」への alias として追随させる。
+    /// </summary>
+    private void InstallSessionTransport(ConnectionSession session, string peerId, ITransport transport)
+    {
+        var prev = session.Transport;
+        if (prev != null && !ReferenceEquals(prev, transport))
+        {
+            DetachTransportEvents(peerId, prev);
+            prev.Dispose();
+        }
+        session.Transport = transport;
+        _transport = transport;
+        AttachTransportEvents(peerId, transport);
+    }
+
     private void AttachTransportEvents(string peerId, ITransport transport)
     {
         ArgumentException.ThrowIfNullOrEmpty(peerId);
@@ -2107,8 +2123,8 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             DetachSessionHandlers(session, oldTransport);
 
         session.Transport = transport;
-        // 単数フィールド (_transport) は呼び出し側で既に書かれているはず。整合のため SyncShadowSession を呼ぶと
-        // 別 Session を巻き込む（単数 State が他 peer 由来）危険があるので、Session.Transport の直接書込で済ます。
+        // 単数 alias (_transport) は呼び出し側（InstallSessionTransport）が書く。Session への反映はここで
+        // Session.Transport を直接書くだけで足りる（別 peer の Session を巻き込まない）。
 
         // クロージャ生成: peerId と transport を捕捉。`this` も暗黙キャプチャされ、内部メソッドへ委譲する。
         EventHandler opened = (_, _) => OnSessionChannelOpened(peerId, transport);
@@ -2220,22 +2236,15 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         session.State = PeerState.Disconnected;
 
         // Stage 3c: 当該 Session の暗号チャネルを per-peer reset（宙吊りの送信を解放）。
-        // 単数 _transport が同じ transport を指していれば（primary）、単数 State も Disconnected へ
-        // 遷移し ConnectionLost を発火する。secondary（Stage 4 で並列接続解禁後）は session.State
-        // だけ動かして ConnectionLost を単発で出す（VM 側で peer 区別は別経路）。
+        // ConnectionLost は当該 Session が Connected だったかで決める（単数 State は別 peer の接続試行や失敗で
+        // Connecting / Error になりうる「最後のイベントの投影」なので、発火条件に使わない）。
+        // 単数 _transport が同じ transport を指していれば（primary）、単数 State も Disconnected へ遷移させる。
+        // 単数 State が Connected でない（別 peer の遷移が投影されている）ときは触らない。
         ResetSecureChannel(session);
-        if (ReferenceEquals(_transport, transport))
-        {
-            if (State == PeerState.Connected)
-            {
-                ConnectionLost?.Invoke(this, new Infrastructure.ConnectionLostEventArgs(peerId));
-                SetState(PeerState.Disconnected);
-            }
-        }
-        else if (wasConnected)
-        {
+        if (wasConnected)
             ConnectionLost?.Invoke(this, new Infrastructure.ConnectionLostEventArgs(peerId));
-        }
+        if (ReferenceEquals(_transport, transport) && State == PeerState.Connected)
+            SetState(PeerState.Disconnected);
     }
 
     private void OnSessionDataReceived(string peerId, ITransport transport, Infrastructure.DataReceivedEventArgs e)
@@ -2422,37 +2431,11 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     {
         Util.Logger.Log($"状態遷移: {State} → {state}");
         State = state;
-        // 複数ペア同時接続対応 Stage 3a: 単数 State の遷移を Session(現在/便宜セッション)にミラーする。
-        // 単数 ConnectedPeer / _currentPairId / _transport 等の context から Session を解決する。
-        SyncShadowSession();
+        // 単数 State は「最後に起きた状態遷移」の投影（VM / TransferService の後方互換用）。
+        // Session の State / Transport / Signaling / PairId / Route / ConnectedPeer は各接続フローが当該 peer の
+        // Session へ直接書くので、ここで別 peer の Session へ複製してはならない（複製すると、接続中の別 peer を
+        // Connecting / Error に落とし、transport と signaling を差し替えてしまう）。
         StateChanged?.Invoke(this, state);
-    }
-
-    /// <summary>複数ペア同時接続対応 Stage 3a: 単数フィールド (_transport / _signaling / _currentPairId /
-    /// Route / State / _secureChannel / ConnectedPeer) を <see cref="_sessions"/> へミラーする。
-    /// Stage 3a では単数フィールドが権威で、_sessions は ConnectedPeers / RouteOf 等の集合 API の表に
-    /// 整合させる用途。Stage 3b 以降で参照ごと _sessions へ移管し、このミラー処理は除去する。</summary>
-    private void SyncShadowSession()
-    {
-        var peer = ConnectedPeer;
-        // Stage 4: 単数 _transport / ConnectedPeer / Route / State の権威を「primary Session」に同期する。
-        // Stage 4 から複数 Session が並列に存在するため、ここでは「peer の SessionId が分かる場合だけ
-        // その Session を最新化」し、他 Session は触らない（listener / connect が独立に走る前提）。
-        var peerId = peer?.SessionId ?? _currentListeningPeerId;
-        if (string.IsNullOrEmpty(peerId))
-            return; // 単数 ConnectedPeer / Listening もないなら、他 Session の独立状態を尊重する
-
-        var session = _sessions.GetOrAdd(peerId, id => new ConnectionSession(id));
-        session.Transport = _transport;
-        session.Signaling = _signaling;
-        session.PairId = _currentPairId;
-        session.Route = Route;
-        session.State = State;
-        session.ConnectedPeer = peer;
-        // SecureChannel / SecureLock は Stage 3c で Session 権威化済み（ここではミラーしない）。
-        // Stage 4 の listener-only Session（StartListeningForConnection だけ呼ばれて単数 _transport が
-        // 別 peer のもの）は session.Transport を上書きするとマイラ破壊につながるため、上記の peerId が
-        // 「接続中 / 単数 listening の peer」のみに対応する Session 限定で同期する。
     }
 
     /// <summary>
@@ -2607,7 +2590,13 @@ public sealed class ConnectionService : IConnectionService, IDisposable
             if (peer == null) return;
             if (peer.PairsSsotObserved) return;  // 既に他経路で立っていれば no-op
             peer.PairsSsotObserved = true;
-            await registry.AddOrUpdatePeerAsync(peer);
+            // update-only: FindPeer 後に RemovePeerAsync が走って peer が削除済みなら insert せず false で抜ける
+            // （AddOrUpdatePeerAsync だと削除済み peer を peers.json へ再追加してしまう）。PairSyncService と同じ API。
+            if (!await registry.UpdatePeerIfPresentAsync(peer))
+            {
+                Util.Logger.Log($"pairs/{maskedPair} 観察済みフラグの永続化をスキップ（peer は削除済み）", Util.LogLevel.Debug);
+                return;
+            }
             Util.Logger.Log($"pairs/{maskedPair} 観察済みフラグを永続化");
         }
         catch (Exception ex)
@@ -2699,14 +2688,14 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         _transport?.Dispose();
         _signaling?.Dispose();
 
-        // 複数ペア同時接続対応 Stage 3a: 残存セッションを一括 Dispose する。
+        // 複数ペア同時接続対応: 残存セッションを一括 Dispose する。
         // Stage 4 で ConnectionSession.Dispose が ConnectGate / ConnectCts / Signaling まで含めて掃除する。
         foreach (var kvp in _sessions)
             DisposeSessionSilent(kvp.Value);
         _sessions.Clear();
     }
 
-    /// <summary>複数ペア同時接続対応 Stage 3a: Session を安全に Dispose する単一ヘルパー。
+    /// <summary>複数ペア同時接続対応: Session を安全に Dispose する単一ヘルパー。
     /// 二重 Dispose は <see cref="ConnectionSession.Dispose"/> 側の Interlocked ガードで無害化される。</summary>
     private static void DisposeSessionSilent(ConnectionSession session)
     {
@@ -2715,10 +2704,9 @@ public sealed class ConnectionService : IConnectionService, IDisposable
     }
 
     /// <summary>
-    /// 複数ペア同時接続対応 Stage 3a: 接続中ペアごとに集約する入れ物。
-    /// Stage 3a ではフィールドの入れ物のみ（参照は単数フィールドのまま）でシャドウ運用する。
-    /// Stage 3b で単数フィールドの参照を Session 経由に置換、Stage 3c で AttachTransportEvents /
-    /// OnChannelClosed / OnTransportRouteChanged を per-peer 化、Stage 4 で gate/CTS を per-peer 化する。
+    /// 複数ペア同時接続対応: 接続中ペアごとに集約する入れ物（peer ごとの接続状態の権威）。
+    /// 各接続フローが当該 peer の Session を直接更新する。単数の State / ConnectedPeer / Route は
+    /// 「最後のイベントの投影」であり、Session へ複製しない。
     ///
     /// IDisposable の二重発火は <see cref="_disposed"/> の Interlocked ガードで無害化する
     /// （OnChannelClosed と DisconnectAsync が同時に Dispose する競合への防御）。
@@ -2728,24 +2716,23 @@ public sealed class ConnectionService : IConnectionService, IDisposable
         /// <summary>このセッションが代表する相手 peer の SessionId(32hex)。<see cref="_sessions"/> の辞書キーと一致。</summary>
         public string PeerId { get; }
 
-        /// <summary>このセッションの pairId（<see cref="ConnectionService._currentPairId"/> の Stage 3a シャドウ）。</summary>
+        /// <summary>このセッションの pairId。接続フローが設定する（単数 <see cref="ConnectionService._currentPairId"/> は alias）。</summary>
         public string? PairId { get; set; }
 
-        /// <summary>このセッションの transport。Stage 3a 時点では <see cref="ConnectionService._transport"/> のミラーで、
-        /// 単数フィールド側を Disposable の権威として扱う（二重 Dispose 防止のため Session.Dispose は
-        /// 自分が保持する参照のみ触る・単数 _transport は外側で別途破棄される）。</summary>
+        /// <summary>このセッションの transport（権威）。Dispose はこの参照を持つ側が行う。
+        /// 単数 <see cref="ConnectionService._transport"/> は「最後に据え付けた接続」への alias。</summary>
         public ITransport? Transport { get; set; }
 
-        /// <summary>このセッションの signaling client。Stage 3a 時点では Mirror。</summary>
+        /// <summary>このセッションの signaling client（接続フローが peer ごとに生成する。ペアリング用の単数 _signaling とは別物）。</summary>
         public ISignalingService? Signaling { get; set; }
 
-        /// <summary>このセッションの接続経路。Stage 3a 時点では <see cref="ConnectionService.Route"/> のミラー。</summary>
+        /// <summary>このセッションの接続経路（transport の RouteChanged で更新）。単数 <see cref="ConnectionService.Route"/> は投影。</summary>
         public ConnectionRoute Route { get; set; } = ConnectionRoute.Unknown;
 
-        /// <summary>このセッションの接続状態。Stage 3a 時点では <see cref="ConnectionService.State"/> のミラー。</summary>
+        /// <summary>このセッションの接続状態（権威）。単数 <see cref="ConnectionService.State"/> は最後の遷移の投影。</summary>
         public PeerState State { get; set; } = PeerState.Disconnected;
 
-        /// <summary>このセッションの相手 PeerInfo（接続成立後に設定）。<see cref="ConnectionService.ConnectedPeer"/> の Stage 3a シャドウ。</summary>
+        /// <summary>このセッションの相手 PeerInfo（接続成立後に設定）。単数 <see cref="ConnectionService.ConnectedPeer"/> は投影。</summary>
         public PeerInfo? ConnectedPeer { get; set; }
 
         /// <summary>このセッションの暗号チャネル。Stage 3c から per-peer 暗号セッションの権威ストレージ。

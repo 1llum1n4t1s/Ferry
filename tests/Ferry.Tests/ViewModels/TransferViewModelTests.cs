@@ -271,7 +271,7 @@ public class TransferViewModelTests : IDisposable
     /// 各 PairedPeer の IsTransferring / ActiveTransferCount が正しく集計されること。
     /// 集計トリガは ResumeTransferAsync 経由（Suspended→Completed で RecomputeIsTransferring が走る）で起こす。</summary>
     [Fact]
-    public async Task RecomputePerPeerTransferCounts_進行中件数がPeerIdで集計されること()
+    public async Task RecomputeIsTransferring_進行中件数がPeerIdで集計されること()
     {
         // PairedPeer A/B/C を ConnectionViewModel.PairedPeers に登録
         var peerA = new PairedPeer { PeerId = "peer-A", DisplayName = "PeerA" };
@@ -293,7 +293,7 @@ public class TransferViewModelTests : IDisposable
         // peer-C には進行中なし
         vm.Transfers.Add(new TransferItem { FileName = "a-done.txt", PeerId = "peer-A", State = TransferState.Completed });
 
-        // ResumeTransferAsync 経由で RecomputeIsTransferring → RecomputePerPeerTransferCounts を発火させる。
+        // ResumeTransferAsync 経由で RecomputeIsTransferring を発火させる。
         // Suspended な dummy item を Resume 完了 (Completed) させると、最後の RecomputeIsTransferring で集計が走る。
         var trigger = new TransferItem { FileName = "trigger.txt", PeerId = "peer-A", FileSize = 1, State = TransferState.Suspended };
         vm.Transfers.Add(trigger);
@@ -310,7 +310,7 @@ public class TransferViewModelTests : IDisposable
 
     /// <summary>Stage 6: 全ての進行中転送が完了したら全 peer の IsTransferring が false に戻ること。</summary>
     [Fact]
-    public async Task RecomputePerPeerTransferCounts_全完了で全PeerのIsTransferringがfalseに戻ること()
+    public async Task RecomputeIsTransferring_全完了で全PeerのIsTransferringがfalseに戻ること()
     {
         var peerA = new PairedPeer { PeerId = "peer-A", DisplayName = "PeerA", IsTransferring = true, ActiveTransferCount = 3 };
         var peerB = new PairedPeer { PeerId = "peer-B", DisplayName = "PeerB", IsTransferring = true, ActiveTransferCount = 1 };
@@ -334,5 +334,35 @@ public class TransferViewModelTests : IDisposable
         Assert.False(peerA.IsTransferring);
         Assert.Equal(0, peerB.ActiveTransferCount);
         Assert.False(peerB.IsTransferring);
+    }
+
+    /// <summary>一時停止すると per-peer の進行中件数から外れ、再開すると戻ること
+    /// （Paused は集計対象外。進捗イベント側の再集計は State 不変では走らないため Pause/Resume 自身が再集計する）。</summary>
+    [Fact]
+    public void PauseTransfer_ResumeSend_ピアの進行中件数が一時停止で減り再開で戻ること()
+    {
+        // 進行中 1 件が既に集計済みの状態から始める。
+        var peerA = new PairedPeer { PeerId = "peer-A", DisplayName = "PeerA", IsTransferring = true, ActiveTransferCount = 1 };
+        _connectionViewModel.PairedPeers.Add(peerA);
+        _transferService.PauseSendTransfer(Arg.Any<string>()).Returns(true);
+
+        using var vm = CreateViewModel();
+        var item = new TransferItem
+        {
+            FileName = "a1.txt", PeerId = "peer-A", Direction = TransferDirection.Send, State = TransferState.InProgress,
+        };
+        vm.Transfers.Add(item);
+
+        vm.PauseTransferCommand.Execute(item.TransferId);
+
+        Assert.Equal(TransferState.Paused, item.State);
+        Assert.Equal(0, peerA.ActiveTransferCount);
+        Assert.False(peerA.IsTransferring);
+
+        vm.ResumeSendCommand.Execute(item.TransferId);
+
+        Assert.Equal(TransferState.InProgress, item.State);
+        Assert.Equal(1, peerA.ActiveTransferCount);
+        Assert.True(peerA.IsTransferring);
     }
 }

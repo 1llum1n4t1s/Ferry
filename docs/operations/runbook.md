@@ -143,7 +143,7 @@ bun run --bun wrangler rollback
 
 ### D1 スキーマの適用と rollback
 
-> ⚠️ **`wrangler deploy` は D1 スキーマを適用しない**。`wrangler.toml` の `[[migrations]]` は
+> ⚠️ **relay Worker のデプロイ（`Deploy-CloudflareWorker.ps1`）は D1 スキーマを適用しない**。`wrangler.toml` の `[[migrations]]` は
 > **Durable Object クラス**の migration であって D1 とは無関係。混同すると「コードは新しいのに
 > スキーマが古い」状態を見落とす。
 
@@ -177,8 +177,8 @@ KV の positive / negative はともに古い値を返し得る。単発の一�
 
 1. schema を追加し `importing` を維持する。snapshot の取得元・承認者・カットオフを記録する。旧 KV は削除しない。
 2. KV writer のない D1 認証コードと、新 `SESSION_HMAC_SECRET` を含む非公開 JSON を同じ version へ upload する。
-   `wrangler deploy --secrets-file <JSON>`、又は `wrangler versions upload --secrets-file <JSON>` の後に
-   `wrangler versions deploy <version-id>@100%` を使う（[公式手順](https://developers.cloudflare.com/workers/configuration/secrets/)）。
+   `cd infra/cloudflare/relay && pwsh -NoProfile -File scripts/Deploy-CloudflareWorker.ps1 -ConfigPath wrangler.toml -SecretsFile <非公開JSON>`
+   を使う（[公式手順](https://developers.cloudflare.com/workers/configuration/secrets/)、手順は [relay README](../../infra/cloudflare/relay/README.md#論理フェンスでの切替) と同じ）。
    secret 単独の先行更新はしない。upload だけで配信完了としない。
 3. 実 deployment / version ID とその配信 100% を確認する。同一当事者の期限内 token を旧・新 HMAC で作り、
    同じ `GET /pairs/{canonicalPairId}` で旧 401 `BAD_TOKEN`、新 200 又は 404 `NOT_FOUND` を確認する。
@@ -301,8 +301,8 @@ gh run list --workflow deploy-relay.yml --limit 3
 **復旧手順**:
 
 - (1) スキーマ不整合なら `wrangler d1 execute --file=schema.sql` を実行。データ消失なら Time Travel で復元
-- (2) `/health` の `failed` に応じて `node ./node_modules/wrangler/bin/wrangler.js secret put <名前>` で再設定（`cd infra/cloudflare/relay` で実行。SESSION_HMAC_SECRET は単独で更新せず上記の secrets-file 付き deploy を使う）
-- (3) `wrangler deploy` で Static Assets ごと再配信
+- (2) `/health` の `failed` に応じて `node ./node_modules/wrangler/bin/wrangler.js secret put <名前>` で再設定（`cd infra/cloudflare/relay` で実行。SESSION_HMAC_SECRET は単独で更新せず、上記の `-SecretsFile` 付き `Deploy-CloudflareWorker.ps1` を使う）
+- (3) `Deploy-CloudflareWorker.ps1`（`cd infra/cloudflare/relay && bun run deploy`）で Static Assets ごと再配信。外部サービスを書き換えるため、利用者の明示依頼がある場合だけ実行する
 - (4) `deploy-relay.yml` を再実行。型チェック / テストで落ちているなら**まずそれを直す**（本番配信のゲート）
 
 > 💡 `CLOCK_SKEW` が多発している場合はサーバー障害ではなく**ユーザー PC の時計ずれ**。
@@ -312,7 +312,7 @@ gh run list --workflow deploy-relay.yml --limit 3
 
 **想定原因**:
 
-1. `wrangler deploy` の途中失敗、または Worker 自体の障害
+1. `Deploy-CloudflareWorker.ps1`（CI の自動配信を含む）の途中失敗、または Worker 自体の障害
 2. Secret（`SALT` / `SESSION_HMAC_SECRET`）消失
 3. Cloudflare Workers の課金・上限超過
 4. Durable Object の障害（PairDO / DeviceDO）
@@ -332,8 +332,8 @@ bun run --bun wrangler deployments list
 
 **復旧手順**:
 
-- (1) `bun run --bun wrangler rollback` または再 deploy
-- (2) `/health` の `failed` を見て `node ./node_modules/wrangler/bin/wrangler.js secret put <名前>` で再設定（SESSION_HMAC_SECRET は単独で更新せず secrets-file 付き deploy を使う）
+- (1) `bun run --bun wrangler rollback` または `Deploy-CloudflareWorker.ps1` での再配信（`deploy-relay.yml` の再実行を含む）
+- (2) `/health` の `failed` を見て `node ./node_modules/wrangler/bin/wrangler.js secret put <名前>` で再設定（SESSION_HMAC_SECRET は単独で更新せず、`-SecretsFile` 付きの `Deploy-CloudflareWorker.ps1` を使う）
 - (3) <https://dash.cloudflare.com/> で Workers の使用量・請求状況を確認
 - (4) `wrangler tail` の DO 例外を確認。TCP/UDP 直結は影響を受けないので、ユーザーには
       「同じ LAN なら転送できる」旨を案内できる

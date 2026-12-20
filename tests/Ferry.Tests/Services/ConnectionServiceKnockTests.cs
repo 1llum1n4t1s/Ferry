@@ -1,5 +1,6 @@
 using Ferry.Infrastructure;
 using Ferry.Services;
+using Ferry.Tests.TestSupport;
 using NSubstitute;
 
 namespace Ferry.Tests.Services;
@@ -33,13 +34,8 @@ public class ConnectionServiceKnockTests
     private static int ProbeReadCount(ISignalingService sig) =>
         sig.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(ISignalingService.ReadProbeOffersAsync));
 
-    private static async Task WaitUntilAsync(Func<bool> cond, int timeoutMs = 3000)
-    {
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (!cond() && sw.ElapsedMilliseconds < timeoutMs)
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-        Assert.True(cond());
-    }
+    // このクラスの待ち上限は 3 秒（共通ヘルパーの既定 5 秒とは異なるため明示する）。
+    private static Task WaitUntilAsync(Func<bool> cond, int timeoutMs = 3000) => TestWait.UntilAsync(cond, timeoutMs);
 
     [Fact]
     public async Task ノック受信で着信listenerがofferとprobeを即時に再読みする()

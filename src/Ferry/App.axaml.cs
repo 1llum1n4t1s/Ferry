@@ -39,7 +39,7 @@ public partial class App : Application
     /// </summary>
     public PairSyncService? PairSyncService { get; private set; }
 
-    /// <summary>PendingPairDelete 定期処理タスクの cancellation。終了時にキャンセルする。</summary>
+    /// <summary>PendingPairDelete 定期処理タスクの cancellation。どこからも Cancel しない（desktop.Exit でも呼ばず、プロセス終了で打ち切られる）。</summary>
     private System.Threading.CancellationTokenSource? _pendingDeleteCts;
 
     /// <summary>自動更新の配信元 URL（Cloudflare R2 ferry-updates 経由）。</summary>
@@ -48,11 +48,11 @@ public partial class App : Application
     // rere #D-004: Bridge / Worker API の各 URL は Ferry.AppConstants に一本化し、
     // settings.json からの書き換えを廃止した（改ざん面の対称化。UpdateBaseUrl と同方針）。
 
-    /// <summary>サポートロケールの表示順+表示名の単一の真実の源。<see cref="Dictionary{TKey,TValue}"/> の
-    /// 列挙順は言語仕様上保証されないため、順序を要する <see cref="SupportedLocales"/> はこの配列から
-    /// 明示的に導出する（CodeRabbit nitpick #0613f719）。</summary>
     /// <summary>
-    /// ロケール定義。Rtl は右横書き（right-to-left）言語かどうか。
+    /// サポートロケールの表示順+表示名の単一の真実の源。<see cref="Dictionary{TKey,TValue}"/> の
+    /// 列挙順は言語仕様上保証されないため、順序を要する <see cref="SupportedLocales"/> はこの配列から
+    /// 明示的に導出する（CodeRabbit nitpick #0613f719）。
+    /// 各要素の Rtl は右横書き（right-to-left）言語かどうか。
     ///
     /// rere レビュー #C-36: 旧実装は (Key, Name) の 2 要素で書字方向のメタデータを持たず、
     /// リポジトリ全体で FlowDirection の指定もゼロだった。Avalonia はカルチャから
@@ -209,66 +209,8 @@ public partial class App : Application
             {
                 Util.Logger.Log("identity.key 紛失イベントを検知 → clean slate UI を表示", Util.LogLevel.Warning);
                 // UI スレッドで IdentityLostDialog を表示し、[やり直す] なら DeviceId + identity.key + peers.json を一括リセット。
-                _ = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(async () =>
-                {
-                    try
-                    {
-                        var dialog = new Views.IdentityLostDialog();
-                        var owner = GetMainWindow();
-                        if (owner != null && owner.IsVisible)
-                        {
-                            await dialog.ShowDialog(owner);
-                        }
-                        else
-                        {
-                            // owner 不在時の dialog.Show() は非ブロックなので、Closed まで TCS で待つ。
-                            // これが無いと ResetConfirmed が初期値 false のまま即座に評価され、
-                            // [やり直す] が選ばれても clean slate が実行されない (CodeRabbit 指摘)。
-                            var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
-                            dialog.Closed += (_, _) => tcs.TrySetResult(true);
-                            dialog.Show();
-                            await tcs.Task;
-                        }
-                        if (!dialog.ResetConfirmed)
-                        {
-                            Util.Logger.Log("identity 紛失: ユーザーが [後で] を選択（オフラインモードで継続）");
-                            return;
-                        }
-                        // clean slate 実行 (Codex P2 fix 第9弾 #5): 順序を入れ替え、new key + peer cleanup を
-                        // 先に成功させてから new DeviceId を commit する。旧実装は settings.json への new DeviceId
-                        // 保存を最初に行い、後続失敗時もログのみで rollback しなかった。結果 settings.json は
-                        // new DeviceId、identity.key は失敗で古いまま → 次回起動で DEVICE_PUBKEY_MISMATCH or
-                        // peer-not-found 状態。新順序なら 1/2 で throw した場合 settings.json は無傷で残り、
-                        // 次回起動で旧 identity に戻る（rollback 不要・自動リカバリ）。
-                        var newDeviceId = System.Guid.NewGuid().ToString("N");
-                        // 1. identity.key を破棄して新規生成（失敗時 throw → settings.json 未変更で旧 DeviceId 維持）
-                        Infrastructure.DeviceIdentity.RegenerateAndSave(Infrastructure.DeviceIdentity.DefaultPath).Dispose();  // 新鍵をディスクに保存
-                        // 2. peers.json を空にする（既存ペアは PairSecret も含めて全消去）。
-                        //    失敗時 throw → settings.json 未変更で旧 DeviceId 維持（次回起動で旧 identity に戻る）。
-                        foreach (var p in peerRegistry.GetPairedPeers().ToList())
-                            await peerRegistry.RemovePeerAsync(p.PeerId);
-                        // 3. 最後に new DeviceId を commit（settings.json 書込）。ここまで来たら 1/2 は成功済み。
-                        settings.DeviceId = newDeviceId;
-                        await settingsService.SaveAsync();
-                        Util.Logger.Log("identity 紛失リカバリー完了 - アプリを終了します");
-                        // 4. in-memory の deviceIdentity / cfTokenProvider は古い鍵を保持しているため、
-                        //    続行すると次回 /auth/token でまた DEVICE_PUBKEY_MISMATCH → ダイアログ無限ループに陥る。
-                        //    確認ダイアログを表示してからプロセスを終了し、次回起動で新鍵で再構築させる。
-                        await Views.IdentityLostDialog.ShowRestartRequiredAsync(GetMainWindow());
-                        if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
-                            desktop.TryShutdown(0);
-                    }
-                    catch (Exception ex)
-                    {
-                        // Codex P2 fix (第9弾 #5): rollback 不要。clean slate の順序入替により
-                        // 失敗時の状態は以下のいずれかで、いずれも次回起動の自動リカバリで収束する:
-                        //   - RegenerateAndSave 失敗: settings.json 未変更 → 旧 identity.key が残っていれば旧 DeviceId と整合
-                        //   - peer cleanup 途中失敗: settings.json 未変更 → 旧 DeviceId のまま、一部 peer が消えた状態（再ペアリングで復旧）
-                        //   - SaveAsync 失敗: identity.key は新鍵、settings.json は旧 DeviceId →
-                        //       次回起動の IdentityLost ハンドラ経由で再度 clean slate UI が出る（ダイアログ無限ループには陥らない）
-                        Util.Logger.Log($"identity 紛失リカバリー UI でエラー: {ex.Message}", Util.LogLevel.Error);
-                    }
-                });
+                _ = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(
+                    () => RecoverFromIdentityLostAsync(peerRegistry, settings, settingsService));
             };
             // CF 単独完結: signaling/auth/presence は Cloudflare 経路のみ（Step 6 で Firebase 経路を撤去）。
             //   CfTokenProvider(/auth/token → cfToken) + CloudflareSignaling(REST + inbox WS) + CloudflarePresenceServiceFactory。
@@ -328,7 +270,7 @@ public partial class App : Application
             RequestedThemeVariant = ThemeModeToVariant(settings.ThemeMode);
 
             // rere #B1-001: presence は Infrastructure を VM が直接 new せず、ファクトリ経由で生成する。
-            // CF 単独完結移行: presenceFactory は上の dual-path 分岐で経路別に生成済み。
+            // presenceFactory は上の Cloudflare 経路（CloudflarePresenceServiceFactory）で生成済み。
             // #D-001a Phase B §6.2: pairs/{pairId} SSoT のローカル同期サービス（起動時即 + 5min + 1h）。
             // 専用の signaling インスタンスを持たせる（ConnectionService の _signaling と独立、
             // ライフサイクル分離）。Visibility gate は MainWindow から SetActive を呼ぶ。
@@ -364,7 +306,7 @@ public partial class App : Application
                     catch { return false; }
                 }
                 // 起動直後 1 回
-                // Codex P2 fix (第11弾 #4): 直前 line 261 の SignInAsync() が fire-and-forget のため、
+                // Codex P2 fix (第11弾 #4): 上の初回 EnsureTokenAsync() が fire-and-forget のため、
                 // ここで ProcessAsync を呼ぶと auth 完了前の DeleteOne が「not signed in yet」例外で失敗扱いになり、
                 // RetryCount が進んで数秒後に auth 成功しても 12h/24h backoff まで進んでしまう。
                 // EnsureSignInAsync は冪等なので（auth 既完了なら no-op、未完了なら待機）、retry の前に await して
@@ -617,6 +559,61 @@ public partial class App : Application
     /// </summary>
     public static Window? GetMainWindow() =>
         (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
+
+    /// <summary>
+    /// identity.key 紛失時の clean slate UI と、[やり直す] 選択時の一括リセット（鍵 → peers → DeviceId の順）。
+    /// UI スレッドから呼ぶ。例外はログに残して握り潰す（次回起動の自動リカバリで収束するため）。
+    /// </summary>
+    private static async Task RecoverFromIdentityLostAsync(
+        PeerRegistryService peerRegistry, Models.AppSettings settings, SettingsService settingsService)
+    {
+        try
+        {
+            var dialog = new Views.IdentityLostDialog();
+            // owner が見えていれば ShowDialog、不在なら Show して Closed まで待つ。
+            // 待たないと ResetConfirmed が初期値 false のまま即座に評価され、
+            // [やり直す] が選ばれても clean slate が実行されない (CodeRabbit 指摘)。
+            await Views.IdentityLostDialog.ShowAndAwaitClosedAsync(dialog, GetMainWindow());
+            if (!dialog.ResetConfirmed)
+            {
+                Util.Logger.Log("identity 紛失: ユーザーが [後で] を選択（オフラインモードで継続）");
+                return;
+            }
+            // clean slate 実行 (Codex P2 fix 第9弾 #5): 順序を入れ替え、new key + peer cleanup を
+            // 先に成功させてから new DeviceId を commit する。旧実装は settings.json への new DeviceId
+            // 保存を最初に行い、後続失敗時もログのみで rollback しなかった。結果 settings.json は
+            // new DeviceId、identity.key は失敗で古いまま → 次回起動で DEVICE_PUBKEY_MISMATCH or
+            // peer-not-found 状態。新順序なら 1/2 で throw した場合 settings.json は無傷で残り、
+            // 次回起動で旧 identity に戻る（rollback 不要・自動リカバリ）。
+            var newDeviceId = System.Guid.NewGuid().ToString("N");
+            // 1. identity.key を破棄して新規生成（失敗時 throw → settings.json 未変更で旧 DeviceId 維持）
+            Infrastructure.DeviceIdentity.RegenerateAndSave(Infrastructure.DeviceIdentity.DefaultPath).Dispose();  // 新鍵をディスクに保存
+            // 2. peers.json を空にする（既存ペアは PairSecret も含めて全消去）。
+            //    失敗時 throw → settings.json 未変更で旧 DeviceId 維持（次回起動で旧 identity に戻る）。
+            foreach (var p in peerRegistry.GetPairedPeers().ToList())
+                await peerRegistry.RemovePeerAsync(p.PeerId);
+            // 3. 最後に new DeviceId を commit（settings.json 書込）。ここまで来たら 1/2 は成功済み。
+            settings.DeviceId = newDeviceId;
+            await settingsService.SaveAsync();
+            Util.Logger.Log("identity 紛失リカバリー完了 - アプリを終了します");
+            // 4. in-memory の deviceIdentity / cfTokenProvider は古い鍵を保持しているため、
+            //    続行すると次回 /auth/token でまた DEVICE_PUBKEY_MISMATCH → ダイアログ無限ループに陥る。
+            //    確認ダイアログを表示してからプロセスを終了し、次回起動で新鍵で再構築させる。
+            await Views.IdentityLostDialog.ShowRestartRequiredAsync(GetMainWindow());
+            if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+                desktop.TryShutdown(0);
+        }
+        catch (Exception ex)
+        {
+            // Codex P2 fix (第9弾 #5): rollback 不要。clean slate の順序入替により
+            // 失敗時の状態は以下のいずれかで、いずれも次回起動の自動リカバリで収束する:
+            //   - RegenerateAndSave 失敗: settings.json 未変更 → 旧 identity.key が残っていれば旧 DeviceId と整合
+            //   - peer cleanup 途中失敗: settings.json 未変更 → 旧 DeviceId のまま、一部 peer が消えた状態（再ペアリングで復旧）
+            //   - SaveAsync 失敗: identity.key は新鍵、settings.json は旧 DeviceId →
+            //       次回起動の IdentityLost ハンドラ経由で再度 clean slate UI が出る（ダイアログ無限ループには陥らない）
+            Util.Logger.Log($"identity 紛失リカバリー UI でエラー: {ex.Message}", Util.LogLevel.Error);
+        }
+    }
 
     /// <summary>アプリ終了時の一括破棄ヘルパー。1 つの破棄が例外を投げても残りの破棄を継続できるよう隔離する。</summary>
     private static void DisposeQuietly(IDisposable disposable, string name)
@@ -873,7 +870,7 @@ public partial class App : Application
 
     /// <summary>更新チェックの進行状態が変化したときに発火するイベント (true=開始 / false=終了)。</summary>
     /// <remarks>
-    /// 起動時自動チェック / 24h 周期チェック / 手動チェック (設定画面のアップデート確認ボタン) の
+    /// 起動時自動チェック / 手動チェック (トレイ・メニュー・設定画面のアップデート確認ボタン) の
     /// すべての経路から発火する。SettingsViewModel がこれを購読して IsCheckingUpdate を駆動し、
     /// ボタンの IsEnabled を制御する (並走実行抑止と視覚的フィードバック)。
     /// ハンドラはバックグラウンドスレッドから呼ばれる可能性があるため、UI 更新は購読側で

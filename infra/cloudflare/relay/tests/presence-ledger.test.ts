@@ -62,6 +62,27 @@ describe('peer presence の正式 pair 台帳 gate', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('transition では未登録 peer / DB binding 無しを互換許可し、ログ文言を維持する。D1 例外は 503 とログ', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const unregistered = makeEnv(pairLedgerDb(null));
+      expect((await presenceRequest(unregistered, 'GET', `/presence/${B}`)).status).toBe(200);
+      expect(logSpy).toHaveBeenCalledWith('presence unregistered pair; legacy transition allowed', '{"mode":"transition"}');
+
+      const noDb = { ...makeEnv(pairLedgerDb(null)), DB: undefined } as unknown as Env;
+      expect((await presenceRequest(noDb, 'GET', `/presence/${B}`)).status).toBe(200);
+      expect(logSpy).toHaveBeenCalledWith('presence pair ledger unavailable; legacy transition allowed', '{"mode":"transition"}');
+
+      const broken = makeEnv(pairLedgerDb(new Error('D1 down')));
+      expect((await presenceRequest(broken, 'GET', `/presence/${B}`)).status).toBe(503);
+      expect(errorSpy).toHaveBeenCalledWith('presence pair ledger D1 failed', 'Error: D1 down');
+    } finally {
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
   it('明示された不正な PAIR_LEDGER_MODE は transition に降格せず 503', async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 200 }));
     const env = { ...makeEnv(pairLedgerDb(null), fetch), PAIR_LEDGER_MODE: 'typo' } as unknown as Env;

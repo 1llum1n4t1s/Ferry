@@ -240,10 +240,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=7.4.13
+          version=7.7.1
           archive=powershell-$version-linux-x64.tar.gz
           curl --fail --location --silent --show-error "https://github.com/PowerShell/PowerShell/releases/download/v$version/$archive" -o "$RUNNER_TEMP/$archive"
-          echo "59e5df675dacbfe45374c32c1bf2480168a33243423c9b19252d0476fd1b748c  $RUNNER_TEMP/$archive" | sha256sum --check -
+          echo "a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb  $RUNNER_TEMP/$archive" | sha256sum --check -
           mkdir -p /opt/powershell
           tar -xzf "$RUNNER_TEMP/$archive" -C /opt/powershell
           chmod +x /opt/powershell/pwsh

@@ -7,7 +7,8 @@ namespace Ferry.Infrastructure;
 
 /// <summary>
 /// TCP ソケットによる LAN 内直接接続トランスポート。
-/// ICE/DTLS/SCTP を使わず、単純な TCP + 長さプレフィックスフレーミングで通信する。
+/// 単純な TCP + 長さプレフィックスフレーミングで通信する。
+/// 同一 LAN の IPv4 に加え、end-to-end で到達できる IPv6 アドレス宛ての直結にも使う。
 /// </summary>
 public sealed class TcpDirectTransport : ITransport
 {
@@ -20,11 +21,11 @@ public sealed class TcpDirectTransport : ITransport
     public bool IsConnected { get; private set; }
     public ConnectionRoute Route => ConnectionRoute.Direct;
 
-    /// <summary>複数ペア同時接続対応 Stage 1: 1 transport = 1 peer の対応関係を保持する。
+    /// <summary>1 transport = 1 peer の対応関係を保持する。
     /// <see cref="DataReceivedEventArgs.PeerId"/> に常時付帯される。
     /// 生成側 (ConnectionService) が接続文脈の peerId(SessionId) を init で渡す。
-    /// 未設定（空文字）の場合は『peer 識別不能』として後段が逆引きにフォールバックする
-    /// （Stage 2 までの過渡期のセーフティ。Stage 3 完了後は全生成サイトが必ず設定する）。</summary>
+    /// 未設定（空文字）の場合は『peer 識別不能』として後段が ConnectedPeer の逆引きにフォールバックする。
+    /// データ送受信を行わず接続可否だけを見る probe 用の transport は未設定のまま使う。</summary>
     public string PeerId { get; init; } = string.Empty;
 
     public event EventHandler<DataReceivedEventArgs>? DataReceived;
@@ -87,7 +88,7 @@ public sealed class TcpDirectTransport : ITransport
         IsConnected = true;
 
         var remoteEp = _client.Client.RemoteEndPoint as IPEndPoint;
-        Util.Logger.Log($"TCP 接続受入: {remoteEp}");
+        Util.Logger.Log($"TCP 接続受入: {Util.Logger.MaskIp(remoteEp?.ToString())}");
 
         // リスナーを停止（1対1接続なので追加の接続は不要）
         _listener.Stop();
@@ -109,7 +110,7 @@ public sealed class TcpDirectTransport : ITransport
         if (!PeerEndpointPolicy.IsAllowedPort(port))
             throw new ArgumentOutOfRangeException(nameof(port), "TCP 接続先ポートが許可範囲外です");
 
-        Util.Logger.Log($"TCP 接続試行: {string.Join(", ", ips)}:{port}");
+        Util.Logger.Log($"TCP 接続試行: {MaskIpList(ips)}:{port}");
 
         Exception? lastException = null;
 
@@ -157,15 +158,25 @@ public sealed class TcpDirectTransport : ITransport
             }
             catch (Exception ex)
             {
-                Util.Logger.Log($"TCP 接続失敗 ({Util.Logger.MaskIp(ip)}:{port}): {ex.Message}", Util.LogLevel.Warning);
+                // 例外文に接続先 IP が入ることがあるため、ログには伏せたものだけを出す
+                Util.Logger.Log($"TCP 接続失敗 ({Util.Logger.MaskIp(ip)}:{port}): {MaskIpInMessage(ex.Message, ip)}", Util.LogLevel.Warning);
                 lastException = ex;
             }
         }
 
+        // この例外文は呼び出し側でそのままログに出るため、IP は伏せて投げる
         throw new InvalidOperationException(
-            $"全ての IP への TCP 接続に失敗: {string.Join(", ", ips)}:{port}",
+            $"全ての IP への TCP 接続に失敗: {MaskIpList(ips)}:{port}",
             lastException);
     }
+
+    /// <summary>ログ・例外文用に IP 一覧をまとめて伏せる。</summary>
+    private static string MaskIpList(string[] ips)
+        => string.Join(", ", ips.Select(Util.Logger.MaskIp));
+
+    /// <summary>例外文などに含まれる接続先 IP の文字列を、伏せた表記へ置き換える。</summary>
+    private static string MaskIpInMessage(string message, string ip)
+        => string.IsNullOrEmpty(ip) ? message : message.Replace(ip, Util.Logger.MaskIp(ip), StringComparison.Ordinal);
 
     public Task SendAsync(byte[] data, CancellationToken ct = default)
         => SendAsync(data.AsMemory(), ct);

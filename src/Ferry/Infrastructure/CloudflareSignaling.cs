@@ -223,8 +223,8 @@ public sealed class CloudflareSignaling : ISignalingService
                 // rere レビュー #C-23: inbox WS はクライアントから一切送信しない純受信ソケットなので、
                 // half-open を検出する手段が ReceiveAsync の例外しかない。KeepAlive を設定しないと
                 // NAT / 企業プロキシのアイドル切断で _inboxConnected が 1 のまま張り付き、
-                // listener が「WS 接続中」と誤認して安全網ポーリングの遅い方(15s)を選んでしまう
-                // （切断中の 3s より遅い＝最も検知が遅れる状態で固定される）。
+                // listener が「WS 接続中」と誤認して安全網ポーリングの遅い方(IdleListenPollMs = 120s)を選んでしまう
+                // （inbox 切断中の IdleListenPollNoInboxMs = 3s より遅い＝最も検知が遅れる状態で固定される）。
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
                 ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(20);
                 await ws.ConnectAsync(new Uri(AppConstants.CfInboxWsUrl), ct);
@@ -284,7 +284,6 @@ public sealed class CloudflareSignaling : ISignalingService
             Util.Logger.Log(
                 $"CF inbox WS 切断（{backoff:F1}s 後に再接続, 接続継続={sessionMs}ms）: {lastError ?? "サーバーが接続を閉じました"}",
                 Util.LogLevel.Debug);
-            lastError = null;
             try { await Task.Delay(TimeSpan.FromSeconds(backoff), ct); }
             catch (OperationCanceledException) { return; }
         }
@@ -332,14 +331,21 @@ public sealed class CloudflareSignaling : ISignalingService
         });
     }
 
-    // ===== SDP / ICE シグナリング（PairDO へ poll） =====
+    // ===== 接続情報（offer / answer / endpoint）のシグナリング（PairDO へ poll） =====
 
     public async Task SendSdpOfferAsync(string pairId, string senderDeviceId, string sdp, CancellationToken ct = default)
     {
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var body = JsonSerializer.Serialize(new OfferPostDto { Sdp = sdp, CreatedAt = nowMs }, CfJsonContext.Default.OfferPostDto);
-        using var resp = await SendAsync(HttpMethod.Post, Url($"/sig/{Esc(pairId)}/offer"), body, ct);
-        if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"offer 送信失敗: HTTP {(int)resp.StatusCode}");
+        await PostOrThrowAsync(Url($"/sig/{Esc(pairId)}/offer"), body, "offer", ct);
+    }
+
+    /// <summary>POST を送り、成功ステータス以外なら「{label} 送信失敗: HTTP {code}」の <see cref="HttpRequestException"/> を投げる。
+    /// レスポンス本文は読まない。</summary>
+    private async Task PostOrThrowAsync(string url, string body, string label, CancellationToken ct)
+    {
+        using var resp = await SendAsync(HttpMethod.Post, url, body, ct);
+        if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"{label} 送信失敗: HTTP {(int)resp.StatusCode}");
     }
 
     // 旧 WaitForOfferAsync（400ms 常時ポーリング）は CF 使用量削減で撤去。着信 offer の検知は
@@ -375,8 +381,7 @@ public sealed class CloudflareSignaling : ISignalingService
     public async Task SendSdpAnswerAsync(string pairId, string answererDeviceId, string sdp, CancellationToken ct = default)
     {
         var body = JsonSerializer.Serialize(new SdpPostDto { Sdp = sdp }, CfJsonContext.Default.SdpPostDto);
-        using var resp = await SendAsync(HttpMethod.Post, Url($"/sig/{Esc(pairId)}/answer"), body, ct);
-        if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"answer 送信失敗: HTTP {(int)resp.StatusCode}");
+        await PostOrThrowAsync(Url($"/sig/{Esc(pairId)}/answer"), body, "answer", ct);
     }
 
     public async Task<string> WaitForAnswerAsync(string pairId, string fromDeviceId, CancellationToken ct = default)
@@ -389,14 +394,14 @@ public sealed class CloudflareSignaling : ISignalingService
     public async Task SendEndpointAsync(string pairId, string senderDeviceId, string endpoint, CancellationToken ct = default)
     {
         var body = JsonSerializer.Serialize(new EndpointPostDto { Endpoint = endpoint }, CfJsonContext.Default.EndpointPostDto);
-        using var resp = await SendAsync(HttpMethod.Post, Url($"/sig/{Esc(pairId)}/endpoint"), body, ct);
-        if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"endpoint 送信失敗: HTTP {(int)resp.StatusCode}");
+        await PostOrThrowAsync(Url($"/sig/{Esc(pairId)}/endpoint"), body, "endpoint", ct);
         Util.Logger.Log($"外部エンドポイント送信(CF): {Util.Logger.MaskIp(endpoint)}");
     }
 
     public async Task<string> WaitForEndpointAsync(string pairId, string fromDeviceId, CancellationToken ct = default)
     {
         Util.Logger.Log($"外部エンドポイント待機開始(CF): pairId={Util.Logger.MaskPairId(pairId)}, from={Util.Logger.MaskDeviceId(fromDeviceId)}");
+        var errorCount = 0;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -418,7 +423,13 @@ public sealed class CloudflareSignaling : ISignalingService
                 }
             }
             catch (OperationCanceledException) { throw; }
-            catch { }
+            catch (Exception ex)
+            {
+                // 500ms 周期のため、1 回目と 20 回ごと（約 10 秒）だけ記録する。再試行の間隔は変えない。
+                errorCount++;
+                if (errorCount == 1 || errorCount % 20 == 0)
+                    Util.Logger.Log($"外部エンドポイント待機エラー(CF, {errorCount} 回目): {ex.Message}", Util.LogLevel.Warning);
+            }
             await Task.Delay(500, ct);
         }
         throw new OperationCanceledException(ct);
@@ -429,19 +440,18 @@ public sealed class CloudflareSignaling : ISignalingService
     public async Task SendProbeOfferAsync(string pairId, string nonce, string sdp, CancellationToken ct = default)
     {
         var body = JsonSerializer.Serialize(new SdpPostDto { Sdp = sdp }, CfJsonContext.Default.SdpPostDto);
-        using var resp = await SendAsync(HttpMethod.Post, Url($"/sig/{Esc(pairId)}/probe-offer/{Esc(nonce)}"), body, ct);
-        if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"probe-offer 送信失敗: HTTP {(int)resp.StatusCode}");
+        await PostOrThrowAsync(Url($"/sig/{Esc(pairId)}/probe-offer/{Esc(nonce)}"), body, "probe-offer", ct);
     }
 
     public async Task SendProbeAnswerAsync(string pairId, string nonce, string sdp, CancellationToken ct = default)
     {
         var body = JsonSerializer.Serialize(new SdpPostDto { Sdp = sdp }, CfJsonContext.Default.SdpPostDto);
-        using var resp = await SendAsync(HttpMethod.Post, Url($"/sig/{Esc(pairId)}/probe-answer/{Esc(nonce)}"), body, ct);
-        if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"probe-answer 送信失敗: HTTP {(int)resp.StatusCode}");
+        await PostOrThrowAsync(Url($"/sig/{Esc(pairId)}/probe-answer/{Esc(nonce)}"), body, "probe-answer", ct);
     }
 
     public async Task<string> WaitForProbeAnswerAsync(string pairId, string nonce, CancellationToken ct = default)
     {
+        var errorCount = 0;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -454,7 +464,13 @@ public sealed class CloudflareSignaling : ISignalingService
                 }
             }
             catch (OperationCanceledException) { throw; }
-            catch { }
+            catch (Exception ex)
+            {
+                // 周期が短いため、1 回目と 20 回ごとだけ記録する。再試行の間隔は変えない。
+                errorCount++;
+                if (errorCount == 1 || errorCount % 20 == 0)
+                    Util.Logger.Log($"probe-answer 待機エラー(CF, {errorCount} 回目): {ex.Message}", Util.LogLevel.Warning);
+            }
             await Task.Delay(1000, ct);
         }
         throw new OperationCanceledException(ct);

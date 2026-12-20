@@ -17,14 +17,16 @@
  */
 
 import type { Env } from './index';
-import { pairLedgerMode, d1Unavailable, ledgerMisconfigured } from './pair-ledger';
+import { pairLedgerMode, d1Unavailable, ledgerMisconfigured, changesOf } from './pair-ledger';
+import { PAIRING_TEMP_TTL_MS } from './maintenance';
 import { pairingDeliveryStatements, tryDrainPairingOutbox } from './pairing-outbox';
 import { bearerClaims } from './auth';
 import { notifyInbox } from './device-routes';
 import { jsonOk, jsonError, readJsonObject, rateLimitDenied } from './http';
 import { HEX32_RE as HEX32, PAIR_ID_RE, derivePairId } from './ids';
 
-const NONCE_TTL_MS = 60 * 60 * 1000;
+/** nonce の有効期間。cleanup cron が一時行を消す基準（PAIRING_TEMP_TTL_MS）と同じ 1 時間。 */
+const NONCE_TTL_MS = PAIRING_TEMP_TTL_MS;
 const MAX_DISPLAY_NAME_LEN = 128;
 const MAX_PUBLIC_KEY_LEN = 256;
 
@@ -78,15 +80,8 @@ export async function handlePairSession(req: Request, env: Env, url: URL): Promi
   if (method === 'POST' && segs.length === 2) {
     // セッション発行は低頻度操作なので専用枠を本人 deviceId で消費する。
     // 認証前に deviceId を受け取って課金すると他人の枠を焼けるため、必ず bearer 検証後に行う。
-    if (env.RATELIMIT_SESSION) {
-      try {
-        const { success } = await env.RATELIMIT_SESSION.limit({ key: claims.deviceId });
-        if (!success) return jsonError(429, 'SESSION_RATE_LIMIT', 'session rate limit exceeded');
-      } catch (e) {
-        console.error('pair/session rate limit failed', String(e));
-        return jsonError(503, 'RATE_LIMIT_UNAVAILABLE', 'rate limit unavailable');
-      }
-    }
+    const sessionDenied = await rateLimitDenied(env.RATELIMIT_SESSION, claims.deviceId, 'SESSION_RATE_LIMIT', 'session rate limit exceeded', 'pair/session');
+    if (sessionDenied) return sessionDenied;
     const parsed = await readJsonObject(req);
     if ('error' in parsed) return parsed.error;
     const body = parsed.value;
@@ -278,13 +273,6 @@ export async function handlePairCreate(req: Request, env: Env): Promise<Response
   return jsonOk({ ok: true, pairingId });
 }
 
-/** D1 の実行結果から影響行数を取り出す（条件付き DELETE の compare-and-swap 判定用）。
- *  meta が無い / changes が数値でない実装差は「消せなかった」= 0 に倒して安全側に寄せる。 */
-function changesOf(result: unknown): number {
-  const meta = (result as { meta?: { changes?: unknown } } | undefined)?.meta;
-  return typeof meta?.changes === 'number' ? meta.changes : 0;
-}
-
 async function verifyNonce(env: Env, sid: string, nonce: string, label: string): Promise<Response | null> {
   const row = await env.DB.prepare('SELECT nonce, created_at FROM pairing_nonces WHERE sid=?')
     .bind(sid)
@@ -319,8 +307,8 @@ async function loadSessionPublicKeys(env: Env, sidA: string, sidB: string): Prom
   return { pkA: row?.pkA ?? '', pkB: row?.pkB ?? '' };
 }
 
-/** pairingId を導出し、両 deviceId の DeviceDO inbox にペア成立イベントを push する
- *  (handlePairCreate / handlePairLink で共通)。2 つの DO は互いに独立しているため並列実行する。
+/** ペア成立イベント（outbox の payload_json になる本文）を組み立てる
+ *  (handlePairCreate / handlePairLink で共通)。push 自体は outbox の drain が行う。
  *  公開鍵は呼び出し元の申告ではなく D1 の権威データを使う (#C-32)。 */
 function pairingEvent(
   sidA: string,
@@ -450,15 +438,8 @@ export async function handlePairs(req: Request, env: Env, url: URL): Promise<Res
     if (!mode) return ledgerMisconfigured();
     // 旧クライアントの backfill を transition 中だけ受ける経路も、本人 deviceId
     // で必ず低頻度レート制限を消費する。未認証/当事者外の入力には課金しない。
-    if (env.RATELIMIT_DEVICE) {
-      try {
-        const { success } = await env.RATELIMIT_DEVICE.limit({ key: claims.deviceId });
-        if (!success) return jsonError(429, 'DEVICE_RATE_LIMIT', 'deviceId rate limit exceeded');
-      } catch (e) {
-        console.error('pairs PUT rate limit failed', String(e));
-        return jsonError(503, 'RATE_LIMIT_UNAVAILABLE', 'rate limit unavailable');
-      }
-    }
+    const putDenied = await rateLimitDenied(env.RATELIMIT_DEVICE, claims.deviceId, 'DEVICE_RATE_LIMIT', 'deviceId rate limit exceeded', 'pairs PUT');
+    if (putDenied) return putDenied;
     const parsed = await readJsonObject(req);
     if ('error' in parsed) return parsed.error;
     const names = readPairNames(parsed.value);

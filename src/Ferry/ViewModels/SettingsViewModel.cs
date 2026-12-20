@@ -255,7 +255,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [RelayCommand]
     private void BrowseSaveDirectory()
     {
-        // View 側で処理（SettingsPanel.axaml.cs の BrowseSaveDirectoryRequested イベント経由）
+        // View 側で処理（MainWindow.axaml.cs の BrowseSaveDirectoryRequested イベント経由）
         BrowseSaveDirectoryRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -337,16 +337,16 @@ public sealed partial class SettingsViewModel : ViewModelBase
         VersionText = $"Ferry v{AppVersion.Value}";
     }
 
-    /// <summary>
-    /// <see cref="App.UpdateCheckStateChanged"/> 遷移を UI スレッドに marshal して
-    /// <see cref="IsCheckingUpdate"/> を更新する。バックグラウンドスレッドから呼ばれうるため
-    /// Dispatcher.UIThread.Post で必ず UI スレッドへ送る (Lhamiel と同じパターン)。
-    /// </summary>
     private void OnAppIgnoreUpdateTagChanged(string tag)
     {
         Avalonia.Threading.Dispatcher.UIThread.Post(() => IgnoredUpdateTag = tag ?? string.Empty);
     }
 
+    /// <summary>
+    /// <see cref="App.UpdateCheckStateChanged"/> 遷移を UI スレッドに marshal して
+    /// <see cref="IsCheckingUpdate"/> を更新する。バックグラウンドスレッドから呼ばれうるため
+    /// Dispatcher.UIThread.Post で必ず UI スレッドへ送る (Lhamiel と同じパターン)。
+    /// </summary>
     private void OnAppUpdateCheckStateChanged(bool inProgress)
     {
         Avalonia.Threading.Dispatcher.UIThread.Post(() => IsCheckingUpdate = inProgress);

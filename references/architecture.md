@@ -11,7 +11,7 @@
 Ferry は QR コードでペアリングし、TCP 直接接続（LAN）/ UDP ホールパンチ（NAT 越え P2P）の 2 段で PC 間ファイルを P2P 転送するデスクトップアプリ。両方失敗したら接続失敗で、サーバーを経由した中継転送（リレー）はない（2026-12-20 に撤去。両側が symmetric NAT / CGNAT の環境では転送できない）。ファイル転送に特化しており、チャット機能は含まない。
 
 - **`src/Ferry/`** — .NET 11 Avalonia UI デスクトップアプリ（Native AOT、クロスプラットフォーム: win-x64 / win-arm64 / osx-arm64 / linux-x64 / linux-arm64）
-- **`infra/cloudflare/relay/`** — バックエンド一式 (TypeScript)。Cloudflare Workers + Durable Objects + D1 で **シグナリング（PairDO）/ プレゼンス + inbox（DeviceDO）/ ペア台帳（D1）/ QR ペアリング用 Bridge ページ（`public/` を Static Assets 配信）** を 1 Worker に集約（ファイル本体は中継しない。旧 WebSocket リレー `/ferry-relay`・RelayDO・RelayQuotaDO は撤去済み）。テストは vitest（`bun run --bun test`）。**`infra/cloudflare/relay/**` を main に push すると `deploy-relay.yml` が `wrangler deploy` で自動配信**（手動 `wrangler deploy` も可）。死活監視は `relay-healthcheck.yml`（15 分ごとの cron）。⚠️ 旧来は手動デプロイのみでリリースに紐づかず、本番が古いまま残り `/auth/token` が 426 を返す事故（2026-06-23）が起きたため CI 化した
+- **`infra/cloudflare/relay/`** — バックエンド一式 (TypeScript)。Cloudflare Workers + Durable Objects + D1 で **シグナリング（PairDO）/ プレゼンス + inbox（DeviceDO）/ ペア台帳（D1）/ QR ペアリング用 Bridge ページ（`public/` を Static Assets 配信）** を 1 Worker に集約（ファイル本体は中継しない。旧 WebSocket リレー `/ferry-relay`・RelayDO・RelayQuotaDO は撤去済み）。テストは vitest（`bun run --bun test`）。**`infra/cloudflare/relay/**` を main に push すると `deploy-relay.yml` が型チェック・テストを通したうえで `Deploy-CloudflareWorker.ps1` により自動配信**（手元実行は利用者の明示依頼がある場合だけ）。死活監視は `relay-healthcheck.yml`（15 分ごとの cron）。⚠️ 旧来は手動デプロイのみでリリースに紐づかず、本番が古いまま残り `/auth/token` が 426 を返す事故（2026-06-23）が起きたため CI 化した
 - **製品ページ** — 編集元は `../vps-web/tools/lp/templates/`、配信 HTML は `../vps-web/lp/ferry/`。`../vps-web/deploy/deploy-lp.ps1` で VPS の `/srv/www/lp/ferry/` へ配信する。Cloudflare 中継設定は `../vps-web/deploy/lp-gateways/ferry/`。QR ペアリング用 Bridge とは別物で、公開 URL と既存 R2・ライセンス経路を維持する。
 - **`tests/Ferry.Tests/`** — xUnit v3 + NSubstitute によるユニットテスト
 
@@ -85,8 +85,8 @@ STUN は **Cloudflare 公開 STUN (`stun.cloudflare.com:3478`) を主、Google S
 論理フェンスは承認済みカットオフ snapshot と実 Worker version UUID に束縛した証跡を受け取り、
 KV writer のない D1 認証コードと新 `SESSION_HMAC_SECRET` の同時 upload、配信 100%、同一認可経路での
 旧 HMAC 401 / 新 HMAC 受理を operator が確認してから import・全件比較・activate する。
-`wrangler deploy --secrets-file` 又は `wrangler versions upload --secrets-file` + 100% deploy を使う
-（[公式 secrets 手順](https://developers.cloudflare.com/workers/configuration/secrets/)）。
+`cd infra/cloudflare/relay && pwsh -NoProfile -File scripts/Deploy-CloudflareWorker.ps1 -ConfigPath wrangler.toml -SecretsFile <非公開JSON>` でコードと secrets を同じ version として upload し、
+配信 100% を確認する（[公式 secrets 手順](https://developers.cloudflare.com/workers/configuration/secrets/)、手順は relay README）。
 物理 drain を証明する仕組みではなく、遅延旧 KV 更新と旧 HMAC token を新正本・認可から隔離する。
 既存 WebSocket・認可済み in-flight・発行済み nonce の失効は保証せず、snapshot 後の KV 値を自動 import しない。
 入力と非秘密証跡の schema は [relay README](../infra/cloudflare/relay/README.md#論理フェンスでの切替) に定める。旧 KV は保持し、旧 writer / HMAC へ戻さない。
@@ -156,10 +156,10 @@ Velopack による自動更新の配信元は **Cloudflare R2**（カスタム�
 
 - `build.yml` — 5 ランタイムを Native AOT 発行（win-* は `package.yml` の portable zip 用に残置）
 - `package.yml` — ユーザー向け配布物（zip / deb / rpm / AppImage）
-- `velopack.yml` — Velopack 自動更新パッケージ（`vpk pack --channel <runtime>` → `releases.<channel>.json` + nupkg）。**win-x64 / win-arm64 は matrix から除外済み** — 未署名 win フィードが `windows-release` ジョブの署名済み成果物を R2 上で上書きしないため。**osx-arm64 は Developer ID 署名 + notarytool 公証**（一時キーチェーンに証明書 .p12×2 をインポート → `notarytool store-credentials`（**app-specific password 方式**）→ `vpk pack` に `--signAppIdentity` / `--signInstallIdentity` / `--notaryProfile` を渡して .app codesign → .pkg productsign → 公証 → stapler を自動実行。要 Apple Secrets 8 個、手順は [`docs/operations/macos-signing.md`](docs/operations/macos-signing.md)。⚠️ 公証は **app-specific password 方式必須** — App Store Connect API キー方式は Team Key + Developer 権限でないと `invalidAsn1` で失敗する。`matrix: fail-fast: false` で osx 失敗時に linux を巻き込まない）。linux は署名不要
+- `velopack.yml` — Velopack 自動更新パッケージ（`vpk pack --channel <runtime>` → `releases.<channel>.json` + nupkg）。**win-x64 / win-arm64 は matrix から除外済み** — 未署名 win フィードが `windows-release` ジョブの署名済み成果物を R2 上で上書きしないため。**osx-arm64 は Developer ID 署名 + notarytool 公証**（一時キーチェーンに証明書 .p12×2 をインポート → `notarytool store-credentials`（**app-specific password 方式**）→ `vpk pack` に `--signAppIdentity` / `--signInstallIdentity` / `--notaryProfile` を渡して .app codesign → .pkg productsign → 公証 → stapler を自動実行。要 Apple Secrets 8 個、手順は [`docs/operations/macos-signing.md`](../docs/operations/macos-signing.md)。⚠️ 公証は **app-specific password 方式必須** — App Store Connect API キー方式は Team Key + Developer 権限でないと `invalidAsn1` で失敗する。`matrix: fail-fast: false` で osx 失敗時に linux を巻き込まない）。linux は署名不要
 - `r2-upload` job — フィードとインストーラを `Publish-R2Object`（`scripts/R2Distribution.Common.ps1`）で R2 にアップロード（要 Secrets: `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`）。**cleanup は R2 上の `releases.win-*.json` を keep set に取り込む**（CI 成果物に win manifest が無いため、取り込まないと署名済み win nupkg を「manifest 外」と誤判定して削除する。取得失敗時は安全側で cleanup を中止）
 
-> **relay Worker の自動デプロイ（版タグの配信とは独立・main の path 変更でトリガー）**: `deploy-relay.yml` が `infra/cloudflare/relay/**` 変更時に `wrangler deploy` で自動配信する（手動デプロイ忘れによる「コードと本番の乖離」事故＝2026-06-23 の `/auth/token` 426 の再発防止）。Bridge ページ（`public/`）もこの Worker の Static Assets なので同時に配信される。⚠️ `wrangler.toml` の migration `v5`（RelayDO / RelayQuotaDO の `deleted_classes`）を含む変更を main へ push すると、この自動配信で両クラスの保存状態が削除される。配信してよいかを人が判断してから push する。
+> **relay Worker の自動デプロイ（版タグの配信とは独立・main の path 変更でトリガー）**: `deploy-relay.yml` が `infra/cloudflare/relay/**` 変更時に型チェック・テストを通したうえで `scripts/Deploy-CloudflareWorker.ps1` で自動配信する（手動デプロイ忘れによる「コードと本番の乖離」事故＝2026-06-23 の `/auth/token` 426 の再発防止）。Bridge ページ（`public/`）もこの Worker の Static Assets なので同時に配信される。⚠️ `wrangler.toml` の migration `v5`（RelayDO / RelayQuotaDO の `deleted_classes`）を含む変更を main へ push すると、この自動配信で両クラスの保存状態が削除される。配信してよいかを人が判断してから push する。
 
 > ℹ️ `package.yml` の win portable zip (`ferry_*.zip`) は引き続き CI で生成される未署名バイナリ（ランディングページ未参照のため影響は限定的）。署名対象に含めたい場合はローカルスクリプトへの移植が必要。
 
@@ -215,13 +215,13 @@ optional `FolderBatchId` は送信元フォルダの選択ごとに発行し、V
 
 ### 転送 UI / 操作と接続短縮 (v1.0.47)
 
-転送履歴の宛先別表示・送信操作（再送 / 一時停止 / キャンセル）・受信保存先の常時表示・多重起動防止を追加した。送信時は VM 側 item とサービス側 item が別インスタンスのため、`SendFileAsync(filePath, relativePath, transferId, ct)` に **TransferId を渡して両者を同一 ID で相関**させる（受信は VM とサービスが同一 TransferItem を共有）。
+転送履歴の宛先別表示・送信操作（再送 / 一時停止 / キャンセル）・受信保存先を開く操作・多重起動防止を追加した。送信時は VM 側 item とサービス側 item が別インスタンスのため、`SendFileAsync(filePath, relativePath, transferId, ct)` に **TransferId を渡して両者を同一 ID で相関**させる（受信は VM とサービスが同一 TransferItem を共有）。
 
 - **宛先別履歴**: `TransferViewModel` は全件を `Transfers` に保持しつつ、選択中ピアに属する項目だけを `VisibleTransfers` に投影（`TransferItem.PeerId` で判定）。`ConnectionViewModel.SelectedPeer` 変更を購読して `RebuildVisibleTransfers`。`TransferView.axaml` の `ListBox`（`Classes="transferList"`）は `VisibleTransfers` を bind。⚠️ 履歴は件数が青天井なので**仮想化必須**。外側を `ScrollViewer` で包むと `VirtualizingStackPanel` にビューポートが伝わらず仮想化が壊れる（旧 `ScrollViewer > ItemsControl` 構成が全行のビジュアルと各行の `MarqueeTextBlock` を生かし続けていた回帰）。また `RebuildVisibleTransfers` は`ReconcileVisiblePeers` と同じく **in-place 差分反映**で行う（`Clear()` 全置換は Reset 通知で全行が再生成されスクロール位置も飛ぶ）
 - **対称キャンセル** (`CancelTransfer`): 送受信どちらからでも `FileReject` で相手に通知し、送信側は自分の `_sendCts`（`ConcurrentDictionary<Guid, CancellationTokenSource>`）を cancel、受信側は `_receiveStates` を破棄。`HandleFileReject` の `_activeTransfers` 分岐も `_sendCts` cancel を行う
 - **一時停止 / 再開** (`PauseSendTransfer` / `ResumeSendTransfer`): 送信のみ対応。`_pausedSends`(`ConcurrentDictionary<Guid, byte>`) に TransferId を入れ、`SendChunksAsync` がチャンク送信ループ手前で `_pausedSends.ContainsKey` の間 `Task.Delay(100)` 待機。待機中は `TransferState.Paused`（色 `#FF9F0A`）を表示
 - **自動リトライ**: `SendOneFileAsync` が `MaxSendAttempts=3` でリトライ。2 回目以降は `TransferItem.Note` に「リトライ中…(n/3)」を表示（`OnTransferError` は `_sendCtsByItem` 管理中の送信項目をスキップしてリトライループに委ねる）。`OperationCanceledException` はリトライせず Cancelled 扱い。**`PeerUnreachableException`（相手無応答＝オフライン/未起動/到達不可）もリトライせず即 Error 扱い**: offer に対し answer が `OfferAnswerWaitSeconds`(20s) 以内に来なかった場合 `ConnectionService.ConnectToPeerAsync` がこの専用型を投げる。相手がいないのに再接続を繰り返しても毎回 20s 待ちを空打ちするだけ（旧実装は一過性エラー扱いで 20s×3≒60s 浪費していた）なので、明確なオフラインメッセージを出してユーザーの手動「再送」に委ねる。**転送中の一過性切断（相手は生存・接続確立済み）はこの型を投げず従来どおりリトライ対象**
-- **保存先アドレスバー**: 受信保存先を設定画面から `MainWindow` 上部の常時表示バーへ移動（📁 アイコン + readonly TextBox + 📂 で OS のファイラ起動 + 変更ボタン）。`SettingsView` 側の保存先ブロックは撤去
+- **受信保存先の表示と変更**: 保存先パスの表示と変更は `SettingsView`（readonly TextBox + 変更ボタン。`BrowseSaveDirectoryCommand` → `MainWindow.OnBrowseSaveDirectoryRequested` がフォルダーピッカーを開く）が担当する。当初導入した `MainWindow` 上部の常時表示アドレスバーは現在存在しない
 - **多重起動防止** (`SingleInstanceGuard`): 名前付き `Mutex`（`Ferry-SingleInstance-Mutex-v1`）で取得失敗時は **Named Pipe**（`Ferry-Activate-<user>-v1`）で既存インスタンスへ前面化シグナルを送って即終了。`Program.cs` の `VelopackApp...Run()` 直後に `TryAcquire`、`App.axaml.cs` で `StartActivationListener` を起動。`Mutex`・`NamedPipeServer/ClientStream` とも .NET 上で **Win/mac/Linux すべて対応**（Unix は UDS バック）なので、2 個目起動時の既存ウィンドウ前面化は全 OS で対称に動く（旧 `EventWaitHandle`〔Windows 専用〕から移行）
 - **接続検出の短縮** (#5): offer/answer ポーリング間隔を 1000ms → 400ms に短縮し、相手の送信開始から受信開始までの待ちを削減（※着信 offer の**常時**ポーリングは v1.0.67 でノック方式に置換済み — §着信検知。400ms 高速ポーリングが残るのは接続確立中の有界待機〔answer / offer-v2 / endpoint〕のみ）
 
@@ -233,7 +233,7 @@ optional `FolderBatchId` は送信元フォルダの選択ごとに発行し、V
 - **ファイルパスのマーキー**: `Controls/MarqueeTextBlock`（`Decorator` 派生・テンプレート非依存・子 TextBlock をコード保持・**クラス共通の単一 `DispatcherTimer`** で `TranslateTransform.X` を更新）。行ごとにタイマーを立てると流れている行数ぶん Dispatcher キューを埋めるため登録制にしている。`IsEffectivelyVisible` がfalse のインスタンス（設定タブ表示中・トレイ格納中）は tick 側でスキップし、全件不可視ならタイマーごと停止する。収まる時は静止、はみ出す時のみ左へ流す。`TransferView` の Row2 パス表示を差し替え
 - **転送レート(bps)**: `TransferViewModel` の 1 秒 `DispatcherTimer`（`OnRateTimerTick`）が `VisibleTransfers` の InProgress 項目について **転送開始からの累積平均**（総転送バイト ÷ 経過秒）で bps を算出し `TransferItem.RateText` を更新（停止/完了/一時停止でクリア）。瞬間差分はチャンクのバーストで乱高下するため累積平均に統一。整形は `Util.Formatting.FormatBitrate`（1000 区切り）。開始基準は素フィールド `RateStartBytes`/`RateStartTick`（一時停止/完了で `RateStartTick=0` にリセットし、停止区間を平均に含めない＝再開後は再開時点からの平均）
 - **送受信日時**: `TransferItem.CreatedAt`（生成時 `DateTime.Now`）+ `CreatedAtText`（`yyyy-MM-dd HH:mm:ss`）を全履歴行（ファイル名行の右）に常時表示。重複回避のため `DisplayInfo` の完了時刻連結は撤去
-- **受信フォルダを開くボタン**: 保存先バー（`MainWindow` 上部）の 📂 に一本化。OS ファイラ起動は `Util.ShellHelper.OpenFolder`、保存先は `MainWindow.axaml.cs` の `OnOpenSaveDirClick`（`_settingsService.Settings.SaveDirectory` 優先）から取得。`TransferView` ヘッダにも一時的に 📂 を置いていたが「開くボタンが 3 つある」状態を避けるため撤去し保存先バーのみに集約
+- **受信フォルダを開くボタン**: `TransferView` ヘッダの「保存先を開く」ボタン（`Text.SaveBar.Open`）に置く。OS ファイラ起動は `Util.ShellHelper.OpenFolder`、保存先は `TransferView.axaml.cs` の `OnOpenSaveDirClick` が `TopLevel.DataContext`（`MainWindowViewModel.Settings.SaveDirectory`）から取得する。ネイティブメニューの「保存先を開く」（`App.axaml.cs`）も同じ `ShellHelper.OpenFolder` を呼ぶ
 - **Bridge の URL 貼り付けペアリング撤去**: `src/Ferry.Bridge/`（index.html + bridge.js）からモード B（URL ペースト）を削除。このページはカメラ付き端末（スマホ）でしか到達しないため。モード選択はカメラ 1 枚のみ（自動カメラ起動はしない方針は維持）
 
 ### 宛先リスト（v1.0.66 高機能化）

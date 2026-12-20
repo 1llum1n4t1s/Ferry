@@ -124,8 +124,9 @@ namespace_id = "1003"
 simple = { limit = 5, period = 60 }
 
 # secret は手動投入:
-#   # CF 単独完結 (cf-only-migration): cfToken (自前 HMAC bearer) 署名鍵。ランダム 32 byte を投入（本番必須）。
-#   openssl rand -hex 32 | bun run --bun wrangler secret put SESSION_HMAC_SECRET
+#   # CF 単独完結 (cf-only-migration): cfToken (自前 HMAC bearer) 署名鍵。ランダム 32 byte (`openssl rand -hex 32`) を投入（本番必須）。
+#   `secret put` で単独登録せず、値を含む非公開 JSON を `scripts/Deploy-CloudflareWorker.ps1 -ConfigPath wrangler.toml -SecretsFile <非公開JSON>`
+#   でコードと同じ version に upload する（README の初回セットアップと docs/operations/runbook.md の Secret rotation 手順）。
 #
 # 旧 Firebase Custom Token 用の FIREBASE_PRIVATE_KEY / FIREBASE_CLIENT_EMAIL は CF 単独完結 Step 7 で撤去済み。
 # デプロイ後に `bun run --bun wrangler secret delete FIREBASE_PRIVATE_KEY` / `... FIREBASE_CLIENT_EMAIL` で消すこと。

@@ -1,7 +1,7 @@
 name: Deploy Relay
 
 # infra/cloudflare/relay/ 配下を main に push したら relay Worker (Cloudflare Workers + Durable Objects)
-# を自動デプロイする。手動 `wrangler deploy` 忘れによる「コードと本番の乖離」を防ぐ。
+# を自動デプロイする。手動デプロイ忘れによる「コードと本番の乖離」を防ぐ。
 #
 # 再発防止の背景 (2026-06-23): relay は手動デプロイのみで、PR #10 (/auth/token 追加) 後に
 # 誰も再デプロイせず数日放置された結果、本番 relay が旧コードのまま /auth/token を 426 で
@@ -9,7 +9,10 @@ name: Deploy Relay
 #
 # Velopack 配信 (版タグ v<x.y.z>) や landing (vps-web/lp/ferry/) のパイプラインとは完全に独立。
 # secret (SALT / SESSION_HMAC_SECRET) は Worker に永続するので、
-# コードデプロイ (`wrangler deploy`) では再設定不要。
+# コードデプロイ (`bun run deploy` = scripts/Deploy-CloudflareWorker.ps1。CI は同スクリプトを
+# 直接実行する) では再設定不要。
+# 手元からの実行は外部サービスを書き換え、CI の配信と重なると衝突するため、
+# 利用者の明示依頼がある場合だけ行う。
 #
 # rere レビュー #C-05: 旧実装は wrangler を global install して deploy するだけで、
 # 型チェックも vitest も一切通していなかった (全 workflow を通しても relay の TS を
@@ -49,7 +52,8 @@ jobs:
       - name: Bun セットアップ (製品ビルドとテスト)
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.5'
+          # Bun の版は relay の package.json の packageManager (bun@x.y.z) を正本にする。
+          bun-version-file: infra/cloudflare/relay/package.json
 
       # rere レビュー #C-05: wrangler を global install するとバージョンが lockfile と
       # 二重管理になる (旧実装は global 4.93.0 / lockfile 4.106.0 で、本番デプロイだけ
@@ -72,7 +76,7 @@ jobs:
       # native deploy は wrangler.toml の [[migrations]] (= Durable Object クラスの
       # migration。D1 スキーマではない) を適用し、public/ (Static Assets = CF 版 Bridge)
       # も同時配信する。
-      # ⚠️ D1 スキーマは wrangler deploy では適用されない。schema.sql の変更は
+      # ⚠️ D1 スキーマはこのデプロイでは適用されない。schema.sql の変更は
       #    `bun run --bun wrangler d1 execute ferry_ledger --remote --file=schema.sql` を
       #    手動で先に流すこと (docs/operations/runbook.md 参照)。
       - name: relay Worker をデプロイ

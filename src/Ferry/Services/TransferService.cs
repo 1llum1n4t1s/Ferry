@@ -1540,7 +1540,7 @@ public sealed class TransferService : ITransferService, IDisposable
         catch (Exception ex)
         {
             // 先に取消された場合、その終端状態を作成失敗で上書きしない。
-            var claimed = false;
+            bool claimed;
             lock (_pendingApprovalGate)
             {
                 if (_pendingApprovals.TryGetValue(tid, out var pending) && ReferenceEquals(pending, state))

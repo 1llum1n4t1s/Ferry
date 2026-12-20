@@ -1,7 +1,7 @@
 namespace Ferry.Models;
 
 /// <summary>
-/// DataChannel メッセージの種別定数。
+/// トランスポート (TCP 直結 / UDP ホールパンチ) 上のアプリケーションメッセージの種別定数。
 /// </summary>
 public static class TransferProtocol
 {
@@ -71,10 +71,6 @@ public static class TransferProtocol
 
     /// <summary>チャンクメッセージのヘッダ長 = 種別(1) + TransferId(16) + chunkIndex(4)。</summary>
     public const int ChunkHeaderSize = 1 + 16 + 4;
-
-    /// <summary>送信バッファ閾値 (256KB)。これを超えたら送信を一時停止する。
-    /// ChunkSize 4 倍化に合わせて閾値も 4 倍に拡大。</summary>
-    public const int BufferedAmountThreshold = 262_144;
 
     /// <summary>受信を受け付ける FileSize の絶対上限 (1TB)。
     /// rere #A2-001: <see cref="Infrastructure.FileChunker.CalculateTotalChunks"/> の int キャストは

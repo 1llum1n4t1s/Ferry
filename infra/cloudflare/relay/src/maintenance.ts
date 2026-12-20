@@ -1,4 +1,5 @@
 import type { Env } from './index';
+import { changesOf } from './pair-ledger';
 
 /** QR/コードペアリングの一時データは、認証判定と同じ 1 時間で stale になる。 */
 export const PAIRING_TEMP_TTL_MS = 60 * 60 * 1000;
@@ -26,9 +27,4 @@ export async function cleanupExpiredPairingData(
     sessionsDeleted: changesOf(results[0]),
     noncesDeleted: changesOf(results[1]),
   };
-}
-
-function changesOf(result: unknown): number {
-  const changes = (result as { meta?: { changes?: unknown } } | undefined)?.meta?.changes;
-  return typeof changes === 'number' && Number.isFinite(changes) && changes >= 0 ? changes : 0;
 }

@@ -97,9 +97,11 @@ public class TransferServiceFolderBatchTests
         private TransferItem? _announced;
         private readonly ConcurrentDictionary<Guid, TaskCompletionSource<TransferItem>> _finished = new();
 
+        private readonly string _root = Path.Combine(Path.GetTempPath(), "FerryBatch-" + Guid.NewGuid().ToString("N"));
+
         public Receiver()
         {
-            var root = Path.Combine(Path.GetTempPath(), "FerryBatch-" + Guid.NewGuid().ToString("N"));
+            var root = _root;
             var connection = Substitute.For<IConnectionService>();
             var settings = Substitute.For<ISettingsService>();
             settings.Settings.Returns(new AppSettings { SaveDirectory = root, EnableNotificationSound = false });
@@ -125,6 +127,11 @@ public class TransferServiceFolderBatchTests
         }
 
         public void End(string peer, Guid batch) => Service.HandleReceivedData(FileChunker.CreateFolderBatchEndMessage(batch), peer);
-        public void Dispose() => Service.Dispose();
+        public void Dispose()
+        {
+            Service.Dispose();
+            // 自分で作った Guid 付きの一時フォルダーだけを消す（中にリンクは作られない）。
+            try { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); } catch { }
+        }
     }
 }

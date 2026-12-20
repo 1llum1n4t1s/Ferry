@@ -38,12 +38,15 @@
                     </Border>
                 </StackPanel>
                 <!-- 履歴クリア（選択中ピアの完了/失敗/キャンセル分のみ） -->
+                <!-- 絵文字 🗑 は mac の既定フォント Inter にグリフが無く化けるため、行の削除ボタンと同じベクター Path に揃える。 -->
                 <Button AutomationProperties.Name="{DynamicResource Text.Transfer.ClearHistory}" Grid.Column="1" Classes="icon"
-                        Content="🗑" FontSize="15"
                         VerticalAlignment="Center" Margin="0,0,8,0"
                         ToolTip.Tip="{DynamicResource Text.Transfer.ClearHistory}"
                         IsVisible="{Binding HasTransfers}"
-                        Command="{Binding ClearHistoryCommand}" />
+                        Command="{Binding ClearHistoryCommand}">
+                    <Path Fill="{Binding $parent[Button].Foreground}"
+                          Data="M 4.5,0.5 L 7.5,0.5 L 7.5,1.8 L 4.5,1.8 Z M 1,2.4 L 11,2.4 L 11,3.6 L 1,3.6 Z M 2.2,4.6 L 9.8,4.6 L 9.1,11.5 L 2.9,11.5 Z" />
+                </Button>
                 <!-- 受信ファイルの保存先を OS ファイラで開く。保存先パス自体の表示・変更は設定画面側。 -->
                 <Button Grid.Column="2" Classes="pink" Margin="0,0,8,0"
                         Content="{DynamicResource Text.SaveBar.Open}"

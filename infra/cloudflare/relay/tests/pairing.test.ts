@@ -383,6 +383,29 @@ describe('handlePairs PUT の段階移行', () => {
     expect(db.getPair(pairId)?.createdAt).toBeGreaterThan(1);
   });
 
+  it('RATELIMIT_DEVICE の枯渇は 429 DEVICE_RATE_LIMIT、例外は 503 RATE_LIMIT_UNAVAILABLE で pairs を書かない', async () => {
+    const db = new FakeD1();
+    const token = await bearerFor(A, makeEnv(db));
+    const pairId = derivePairId(A, B);
+    const url = new URL(`https://relay.test/pairs/${pairId}`);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const limited = { ...makeEnv(db), RATELIMIT_DEVICE: { limit: async () => ({ success: false }) } } as unknown as Env;
+      const denied = await handlePairs(pairRequest(pairId, { nameA: 'A', nameB: 'B' }, token), limited, url);
+      expect(denied.status).toBe(429);
+      expect(await denied.json()).toEqual({ error: 'DEVICE_RATE_LIMIT', message: 'deviceId rate limit exceeded' });
+
+      const broken = { ...makeEnv(db), RATELIMIT_DEVICE: { limit: async () => { throw new Error('boom'); } } } as unknown as Env;
+      const failed = await handlePairs(pairRequest(pairId, { nameA: 'A', nameB: 'B' }, token), broken, url);
+      expect(failed.status).toBe(503);
+      expect(((await failed.json()) as { error: string }).error).toBe('RATE_LIMIT_UNAVAILABLE');
+      expect(errorSpy).toHaveBeenCalledWith('pairs PUT rate limit failed', 'Error: boom');
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(db.hasPair(pairId)).toBe(false);
+  });
+
   it('required では既存行の UPDATE は許可し、申告 createdAt を保存しない', async () => {
     const db = new FakeD1();
     const pairId = derivePairId(A, B);
@@ -446,6 +469,29 @@ describe('handlePairSession', () => {
 
     expect(res.status).toBe(200);
     expect(limit).toHaveBeenCalledWith({ key: A });
+  });
+
+  it('RATELIMIT_SESSION の枯渇は 429 SESSION_RATE_LIMIT、例外は 503 RATE_LIMIT_UNAVAILABLE で D1 を書かない', async () => {
+    const db = new FakeD1();
+    const token = await bearerFor(A, makeEnv(db));
+    const body = { displayName: 'PC', publicKey: 'pk', pairingNonce: 'c'.repeat(32) };
+    const url = new URL('https://relay.test/pair/session');
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const limited = { ...makeEnv(db), RATELIMIT_SESSION: { limit: async () => ({ success: false }) } } as unknown as Env;
+      const denied = await handlePairSession(sessionRequest(body, token), limited, url);
+      expect(denied.status).toBe(429);
+      expect(await denied.json()).toEqual({ error: 'SESSION_RATE_LIMIT', message: 'session rate limit exceeded' });
+
+      const broken = { ...makeEnv(db), RATELIMIT_SESSION: { limit: async () => { throw new Error('boom'); } } } as unknown as Env;
+      const failed = await handlePairSession(sessionRequest(body, token), broken, url);
+      expect(failed.status).toBe(503);
+      expect(((await failed.json()) as { error: string }).error).toBe('RATE_LIMIT_UNAVAILABLE');
+      expect(errorSpy).toHaveBeenCalledWith('pair/session rate limit failed', 'Error: boom');
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(db.hasNonce(A)).toBe(false);
   });
 
   it('displayName/publicKey の上限超過は D1 を書き込まず 400 にする', async () => {

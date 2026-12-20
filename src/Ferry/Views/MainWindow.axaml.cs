@@ -5,7 +5,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
-using Avalonia.Reactive; // AnonymousObserver<T>。旧来 FirebaseDatabase.net→System.Reactive が transitive 提供していた Subscribe(Action<T>) 拡張が Step 6 のパッケージ撤去で消えたため、Avalonia 自前の observer で明示購読する
+using Avalonia.Reactive; // AnonymousObserver<T>（Subscribe(Action<T>) 拡張が無いため Avalonia 自前の observer で購読する）
 using Avalonia.Threading;
 using Ferry.Models;
 using Ferry.Services;
@@ -18,11 +18,10 @@ namespace Ferry.Views;
 /// </summary>
 public partial class MainWindow : Window
 {
-    private Border? _dropOverlay;
     private ISettingsService? _settingsService;
 
-    /// <summary>左ペイン（サイドバー）の列定義。GridSplitter ドラッグ幅の保存/復元に使う。</summary>
-    private ColumnDefinition? _sidebarColumn;
+    /// <summary>左ペイン（サイドバー）の列定義。GridSplitter ドラッグ幅の保存/復元に使う（ctor でのみ代入）。</summary>
+    private readonly ColumnDefinition? _sidebarColumn;
 
     // サイドバー幅復元時のクランプ範囲（AXAML の Border MinWidth / GridSplitter Width と一致させる）
     private const double DefaultSidebarWidth = 220;
@@ -54,14 +53,10 @@ public partial class MainWindow : Window
         Closing += OnClosing;
         PositionChanged += OnPositionOrSizeChanged;
 
-        _dropOverlay = this.FindControl<Border>("DropOverlay");
-
         // 左右スプリッターのドラッグ完了時にサイドバー幅を保存（ウィンドウ位置保存のデバウンスに相乗り）
-        var mainGrid = this.FindControl<Grid>("MainContentGrid");
-        if (mainGrid != null && mainGrid.ColumnDefinitions.Count > 0)
-            _sidebarColumn = mainGrid.ColumnDefinitions[0];
-        if (this.FindControl<GridSplitter>("PaneSplitter") is { } paneSplitter)
-            paneSplitter.DragCompleted += OnSplitterDragCompleted;
+        if (MainContentGrid.ColumnDefinitions.Count > 0)
+            _sidebarColumn = MainContentGrid.ColumnDefinitions[0];
+        PaneSplitter.DragCompleted += OnSplitterDragCompleted;
 
         // 宛先リストのセクション見出し（PeerListSection）行を選択・フォーカス・hover 不可にする。
         // VisiblePeers は見出しとピアを混在させるため、見出しコンテナだけ無効化する（コンテナ再利用にも追従）。
@@ -345,9 +340,9 @@ public partial class MainWindow : Window
 
     private void OnDragEnter(object? sender, DragEventArgs e)
     {
-        if (HasFiles(e) && _dropOverlay != null)
+        if (HasFiles(e))
         {
-            _dropOverlay.IsVisible = true;
+            DropOverlay.IsVisible = true;
             e.DragEffects = DragDropEffects.Copy;
         }
         else
@@ -365,13 +360,13 @@ public partial class MainWindow : Window
 
     private void OnDragLeave(object? sender, DragEventArgs e)
     {
-        if (_dropOverlay != null) _dropOverlay.IsVisible = false;
+        DropOverlay.IsVisible = false;
         e.Handled = true;
     }
 
     private void OnDrop(object? sender, DragEventArgs e)
     {
-        if (_dropOverlay != null) _dropOverlay.IsVisible = false;
+        DropOverlay.IsVisible = false;
 
         var files = e.DataTransfer.TryGetFiles();
         if (files is null) return;
