@@ -5,7 +5,7 @@
 | コンポーネント | 責務 | 境界 |
 | --- | --- | --- |
 | `src/Ferry/` | .NET 11 / Avalonia の UI、ペア管理、接続確立、暗号ハンドシェイク、転送、自動更新 | 利用者のローカルデータと OS 資源を所有し、Cloudflare とは認証済み API / WebSocket で接続する |
-| `ConnectionService` | TCP 待受、STUN / UDP ホールパンチの 2 段接続（両方失敗したら接続失敗。リレー経由の転送はない）と peer 単位の接続状態 | トランスポートの差を `ITransport` のストリームに畳み込む |
+| `ConnectionService` | TCP 待受、STUN / UDP ホールパンチの 2 段接続（両方失敗したら接続失敗。リレー経由の転送はない）と peer 単位の接続状態。`ConnectionSession` が peer ごとの状態の正本で、単数の `State` / `ConnectedPeer` / `Route` は最後のイベントを映す後方互換の値 | トランスポートの差を `ITransport` のストリームに畳み込む |
 | `TransferService` | 承認、64 KiB チャンク、SHA-256 整合性検証、キャンセル | 保存先の確定とファイル作成は受信承認後だけに行う |
 | `CloudflareSignaling` / `CfTokenProvider` | Worker API、inbox WebSocket、cfToken の取得・更新 | HTTP 詳細とデバイス認証をサービス層から分離する |
 | relay Worker（`ferry-relay`） | 認証、ペアリング、シグナリング、プレゼンス、inbox、D1 台帳、Bridge 静的ページ | `watashiba.kagayoi.com` の公開境界。ファイル本体を中継も保管もしない（Worker 名は履歴のため `ferry-relay` のまま） |

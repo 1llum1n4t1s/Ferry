@@ -5,6 +5,8 @@
 - 接続順序は TCP → UDP ホールパンチの 2 段とし、LAN 直結では STUN を使わない。両段が失敗したら接続失敗とし、リレー経由の転送へ落とさない。
 - TCP / UDP の接続先は `PeerEndpointPolicy` を通し、loopback、multicast、既知の metadata endpoint へ接続しない。
 - 同じ peer の接続確立中に送信操作が来ても、既存接続を cancel せず相乗りする。
+- 接続状態は peer ごとの Session が正本である。単数の `State` / `ConnectedPeer` / `Route` から別 peer の Session へ書き戻さず、切断通知の要否も当該 Session の状態で決める。混ぜると、別の相手への接続操作が接続済みの相手を未接続にする。
+- UDP の受信フラグメントは、個数だけでなくペイロード長も送信側の上限と照合し、超過分は ACK せず破棄する。相手が送る値だけで受信側のメモリ使用量が決まらないようにするため。
 - PairDO の offer / answer / endpoint は sender ごとの key に書き、同時 offer の相互上書きを起こさない。
 - Worker の台帳照合は `PAIR_LEDGER_MODE` に従う。現行値は `transition` で、`required` への反転は旧ペアの移行完了後に行う。
 - 転送ペイロードは Worker を通さない。`/ferry-relay` WebSocket、RelayDO、RelayQuotaDO を再導入しない。
