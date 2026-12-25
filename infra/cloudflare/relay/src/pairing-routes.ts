@@ -37,8 +37,10 @@ function boundedText(
   key: string,
   max: number,
   errorCode: string,
+  trim = false,
 ): { value: string } | { error: Response } {
-  const value = body[key];
+  const raw = body[key];
+  const value = trim && typeof raw === 'string' ? raw.trim() : raw;
   if (value === undefined) return { value: '' };
   if (typeof value !== 'string' || value.length > max) {
     return { error: jsonError(400, errorCode, `${key} must be a string of at most ${max} characters`) };
@@ -47,9 +49,9 @@ function boundedText(
 }
 
 function readPairNames(body: Record<string, unknown>): { nameA: string; nameB: string } | { error: Response } {
-  const nameA = boundedText(body, 'nameA', MAX_DISPLAY_NAME_LEN, 'BAD_NAME');
+  const nameA = boundedText(body, 'nameA', MAX_DISPLAY_NAME_LEN, 'BAD_NAME', true);
   if ('error' in nameA) return nameA;
-  const nameB = boundedText(body, 'nameB', MAX_DISPLAY_NAME_LEN, 'BAD_NAME');
+  const nameB = boundedText(body, 'nameB', MAX_DISPLAY_NAME_LEN, 'BAD_NAME', true);
   if ('error' in nameB) return nameB;
   return { nameA: nameA.value, nameB: nameB.value };
 }
@@ -87,7 +89,7 @@ export async function handlePairSession(req: Request, env: Env, url: URL): Promi
     const body = parsed.value;
     const nonce = str(body.pairingNonce);
     if (!HEX32.test(nonce)) return jsonError(400, 'BAD_NONCE', 'pairingNonce must be 32 hex');
-    const displayName = boundedText(body, 'displayName', MAX_DISPLAY_NAME_LEN, 'BAD_DISPLAY_NAME');
+    const displayName = boundedText(body, 'displayName', MAX_DISPLAY_NAME_LEN, 'BAD_DISPLAY_NAME', true);
     if ('error' in displayName) return displayName.error;
     const publicKey = boundedText(body, 'publicKey', MAX_PUBLIC_KEY_LEN, 'BAD_PUBLIC_KEY');
     if ('error' in publicKey) return publicKey.error;

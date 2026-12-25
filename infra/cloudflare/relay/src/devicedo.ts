@@ -118,7 +118,7 @@ export class DeviceDO {
       typeof v === 'string' ? v.slice(0, max) : '';
     const p: Presence = {
       lastSeen: Date.now(), // server now (クライアント時計に依存しない)
-      displayName: clamp(body.displayName, MAX_DISPLAY_NAME_LEN),
+      displayName: clamp(typeof body.displayName === 'string' ? body.displayName.trim() : '', MAX_DISPLAY_NAME_LEN),
       version: clamp(body.version, MAX_VERSION_LEN),
     };
     await this.state.storage.put('presence', p);
