@@ -234,7 +234,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private async Task SaveSettingsAsync()
     {
         var s = _settingsService.Settings;
-        s.DisplayName = DisplayName;
+        // 入力中の欄は書き換えず、保存する値だけ整える（欄の表示はフォーカスを外したときにそろえる）。
+        s.DisplayName = DisplayName?.Trim() ?? string.Empty;
         s.ThemeMode = ThemeIndexToMode(SelectedThemeIndex);
         s.Locale = SelectedLocale;
         s.SaveDirectory = SaveDirectory;

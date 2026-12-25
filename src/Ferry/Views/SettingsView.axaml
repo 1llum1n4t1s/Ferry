@@ -32,6 +32,8 @@
                     <TextBlock Classes="settingLabel" Text="{DynamicResource Text.Settings.DisplayName}" />
                     <TextBox AutomationProperties.Name="{DynamicResource Text.Settings.DisplayName}" Text="{Binding DisplayName, Mode=TwoWay}"
                              PlaceholderText="{DynamicResource Text.Settings.DisplayName.Placeholder}"
+                             LostFocus="DisplayName_LostFocus"
+                             KeyDown="DisplayName_KeyDown"
                              Classes="search" />
                 </StackPanel>
             </Border>
